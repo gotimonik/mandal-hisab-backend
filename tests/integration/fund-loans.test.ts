@@ -118,6 +118,23 @@ describe("loans from the Mandal fund", () => {
     expect(d.totals.mandalFundPaise).toBe(590_000); // cash up ₹1,000, loans down ₹1,000
   });
 
+  it("the monthly summary splits upad money per member and adds up to the cash box", async () => {
+    const jul = await ok(api("GET", `/orgs/${o.orgId}/monthly-report?month=2026-07`, { token: o.admin.token }));
+    const jr = jul.activity.rows.find((r: any) => r.memberId === m[0]);
+    expect(jr).toMatchObject({ upadGivenPaise: 300_000, upadLeftPaise: 300_000, upadInterestPaise: 0, upadReturnedPaise: 0 });
+    expect(jul.activity.totals.upadGivenPaise).toBe(jul.cash.loansGivenPaise);
+    const oct = await ok(api("GET", `/orgs/${o.orgId}/monthly-report?month=2026-10`, { token: o.admin.token }));
+    const r = oct.activity.rows.find((x: any) => x.memberId === m[0]);
+    expect(r).toMatchObject({ upadInterestPaise: 60_000, upadReturnedPaise: 100_000, totalInPaise: 160_000, upadGivenPaise: 0, upadLeftPaise: 200_000 });
+    expect(oct.cash.upadInterestPaise).toBe(60_000);
+    expect(oct.cash.upadReturnedPaise).toBe(100_000);
+    expect(oct.activity.totals.upadInterestPaise + oct.activity.totals.upadReturnedPaise).toBe(oct.cash.loanPaymentsReceivedPaise);
+    expect(oct.activity.totals.haptaPaise).toBe(oct.cash.haptaCollectedPaise);
+    const csv = String((await api("GET", `/orgs/${o.orgId}/monthly-report?month=2026-10&format=csv`, { token: o.admin.token })).data);
+    expect(csv).toContain("Upad interest (₹)");
+    expect(csv).toContain("Savings closing (₹)");
+  });
+
   it("only the latest payment can be reversed, and reversal restores everything", async () => {
     const l = await ok(api("GET", `/orgs/${o.orgId}/fund-loans/${loanId}`, { token: o.admin.token }));
     const [latest, older] = l.payments;

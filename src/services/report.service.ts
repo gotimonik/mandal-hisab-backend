@@ -939,14 +939,26 @@ function toTableINR(kind: string, data: Record<string, unknown>): { headers: str
       return { headers: ["Event", "Income (₹)", "Expenses (₹)", "Net (₹)"], rows: d.rows.map((x: any) => [x.eventName, r(x.incomePaise), r(x.expensePaise), r(x.netPaise)]) };
     case "ledger":
       return { headers: ["Date", "Txn", "Description", "Debit (₹)", "Credit (₹)", "Balance (₹)"], rows: [["", "", "Opening", "", "", r(d.openingPaise)], ...d.lines.map((l: any) => [dd(l.date), l.number, l.description, r(l.debitPaise), r(l.creditPaise), r(l.balancePaise)])] };
-    case "monthly":
+    case "monthly": {
+      // one sheet, one row per member: this month's money (paid in / taken out) next to their savings
+      const act = new Map<string, any>((d.activity?.rows ?? []).map((x: any) => [String(x.memberId), x]));
+      const bal = new Map<string, any>(d.members.map((x: any) => [String(x.memberId), x]));
+      const ids = [...act.keys(), ...[...bal.keys()].filter((k) => !act.has(k))];
+      const z = { haptaPaise: 0, upadInterestPaise: 0, upadReturnedPaise: 0, totalInPaise: 0, upadGivenPaise: 0, withdrawnPaise: 0, upadLeftPaise: 0 };
+      const at = d.activity?.totals ?? z;
       return {
-        headers: ["Member", "Member No", "Opening (₹)", "Hapta (₹)", "Interest (₹)", "Withdrawals (₹)", "Other (₹)", "Closing (₹)"],
+        headers: ["Member", "Member No", "Hapta (₹)", "Upad interest (₹)", "Upad returned (₹)", "Total paid (₹)", "Upad given (₹)", "Savings withdrawn (₹)", "Upad left (₹)", "Savings opening (₹)", "Savings closing (₹)"],
         rows: [
-          ...d.members.map((x: any) => [x.name, x.membershipNumber, r(x.openingPaise), r(x.haptaPaise), r(x.interestPaise), r(x.withdrawalsPaise), r(x.otherPaise), r(x.closingPaise)]),
-          ["Total", "", r(d.memberTotals.openingPaise), r(d.memberTotals.haptaPaise), r(d.memberTotals.interestPaise), r(d.memberTotals.withdrawalsPaise), r(d.memberTotals.otherPaise), r(d.memberTotals.closingPaise)],
+          ...ids.map((id) => {
+            const a = act.get(id) ?? z;
+            const b = bal.get(id) ?? { openingPaise: 0, closingPaise: 0 };
+            const who = act.get(id) ?? bal.get(id);
+            return [who.name, who.membershipNumber, r(a.haptaPaise), r(a.upadInterestPaise), r(a.upadReturnedPaise), r(a.totalInPaise), r(a.upadGivenPaise), r(a.withdrawnPaise), r(a.upadLeftPaise), r(b.openingPaise), r(b.closingPaise)];
+          }),
+          ["Total", "", r(at.haptaPaise), r(at.upadInterestPaise), r(at.upadReturnedPaise), r(at.totalInPaise), r(at.upadGivenPaise), r(at.withdrawnPaise), r(at.upadLeftPaise), r(d.memberTotals.openingPaise), r(d.memberTotals.closingPaise)],
         ],
       };
+    }
     case "cashbook":
       return {
         headers: ["Date", "Txn", "Particulars", "Member", "Account", "Receipt (₹)", "Payment (₹)", "Balance (₹)"],
@@ -1005,6 +1017,8 @@ export async function monthlyReport(ctx: OrgContext, monthStr?: string) {
     c.ledgerEntries.aggregate<{ v: number }>([{ $match: { organizationId: ctx.orgId, accountKey: FUND_LOANS, date: { $lte: to } } }, { $group: { _id: null, v: { $sum: { $subtract: ["$debitPaise", "$creditPaise"] } } } }]).toArray(),
   ]);
   const loansOutstanding = lent?.v ?? 0;
+  const activity = await monthlyMemberActivity(ctx, { from, to, cashLines: cash.lines, haptaRows: view.rows });
+  const upadReturnedPaise = activity.totals.upadReturnedPaise;
   return {
     month: m,
     from,
@@ -1012,7 +1026,16 @@ export async function monthlyReport(ctx: OrgContext, monthStr?: string) {
     hapta: view.summary,
     interestCreditedPaise: sum("interestPaise"),
     withdrawalsPaidPaise: sum("withdrawalsPaise"),
-    cash: { openingPaise: cash.openingBalancePaise, ...cash.summary, closingPaise: cash.closingBalancePaise },
+    cash: {
+      openingPaise: cash.openingBalancePaise,
+      ...cash.summary,
+      /** loanPaymentsReceivedPaise split: upad principal returned vs interest (incl. interest paid ahead) */
+      upadReturnedPaise,
+      upadInterestPaise: cash.summary.loanPaymentsReceivedPaise - upadReturnedPaise,
+      closingPaise: cash.closingBalancePaise,
+    },
+    /** One row per member: what they paid in and took out this month, and upad still with them at month end. */
+    activity,
     members: rows,
     memberTotals: { openingPaise: sum("openingPaise"), haptaPaise: sum("haptaPaise"), interestPaise: sum("interestPaise"), withdrawalsPaise: sum("withdrawalsPaise"), otherPaise: sum("otherPaise"), closingPaise: memberClosing },
     fundLoans: { ...loanMonth.summary, outstandingAtMonthEndPaise: loansOutstanding, rows: loanMonth.rows },
@@ -1040,5 +1063,116 @@ export async function memberSavingsSummary(orgId: ObjectId, memberId: ObjectId) 
     withdrawalsPaise: -k("withdrawal"),
     adjustmentsPaise: k("adjustment"),
     recent,
+  };
+}
+
+/* ------------------------------------------------------------------ monthly summary: who paid what */
+
+type ActivityRow = {
+  memberId: ObjectId;
+  name: string;
+  membershipNumber: string;
+  haptaPaise: number;
+  upadInterestPaise: number;
+  upadReturnedPaise: number;
+  totalInPaise: number;
+  upadGivenPaise: number;
+  withdrawnPaise: number;
+  upadLeftPaise: number;
+  /** this month's hapta still not paid (0 when paid) */
+  haptaPendingPaise: number;
+};
+
+/**
+ * Member-wise money for the month, built from the same cash-book lines as the cash box, so the
+ * columns add up to it exactly. Upad repayments are split into principal (what came off the
+ * upad account) and interest (the rest of the cash received, incl. interest paid ahead).
+ */
+async function monthlyMemberActivity(
+  ctx: OrgContext,
+  p: {
+    from: Date;
+    to: Date;
+    cashLines: { transactionId?: ObjectId; memberId?: ObjectId | null; type: string; receiptPaise: number; paymentPaise: number }[];
+    haptaRows: { memberId: ObjectId; outstandingPaise: number; state: string }[];
+  },
+) {
+  const { memberOrder } = await import("./member.service");
+  const c = await cols();
+  const upadLines = await c.ledgerEntries
+    .find({ organizationId: ctx.orgId, accountKey: FUND_LOANS, date: { $gte: p.from, $lte: p.to } }, { projection: { transactionId: 1, transactionType: 1, originalType: 1, debitPaise: 1, creditPaise: 1 } })
+    .toArray();
+  // upad still out per member at month end = debits − credits on the upad account up to then
+  const leftAgg = await c.ledgerEntries
+    .aggregate<{ _id: ObjectId; v: number }>([
+      { $match: { organizationId: ctx.orgId, accountKey: FUND_LOANS, date: { $lte: p.to } } },
+      { $lookup: { from: "financialTransactions", localField: "transactionId", foreignField: "_id", as: "t", pipeline: [{ $project: { memberId: 1 } }] } },
+      { $group: { _id: { $arrayElemAt: ["$t.memberId", 0] }, v: { $sum: { $subtract: ["$debitPaise", "$creditPaise"] } } } },
+    ])
+    .toArray();
+  const txIds = upadLines.map((l) => l.transactionId);
+  const txns = txIds.length ? await c.financialTransactions.find({ _id: { $in: txIds } }, { projection: { memberId: 1 } }).toArray() : [];
+  const txMember = new Map(txns.map((t) => [t._id.toHexString(), t.memberId?.toHexString() ?? ""]));
+
+  const acc = new Map<string, Omit<ActivityRow, "memberId" | "name" | "membershipNumber" | "totalInPaise" | "upadLeftPaise" | "haptaPendingPaise"> & { upadCashPaise: number }>();
+  const row = (id: string) => {
+    let r = acc.get(id);
+    if (!r) acc.set(id, (r = { haptaPaise: 0, upadInterestPaise: 0, upadReturnedPaise: 0, upadGivenPaise: 0, withdrawnPaise: 0, upadCashPaise: 0 }));
+    return r;
+  };
+  for (const l of p.cashLines) {
+    const id = l.memberId?.toHexString();
+    if (!id) continue;
+    const net = l.receiptPaise - l.paymentPaise;
+    if (l.type === "hapta_collection") row(id).haptaPaise += net;
+    else if (l.type === "fund_loan_payment") row(id).upadCashPaise += net;
+    else if (l.type === "fund_loan_given") row(id).upadGivenPaise -= net;
+    else if (l.type === "withdrawal") row(id).withdrawnPaise -= net;
+  }
+  for (const l of upadLines) {
+    const id = txMember.get(l.transactionId.toHexString());
+    if (!id) continue;
+    if ((l.originalType ?? l.transactionType) === "fund_loan_payment") row(id).upadReturnedPaise += l.creditPaise - l.debitPaise;
+  }
+  const left = new Map(leftAgg.filter((a) => a._id).map((a) => [a._id.toHexString(), a.v]));
+  const pending = new Map<string, number>();
+  for (const h of p.haptaRows) if (h.state === "active" && h.outstandingPaise > 0) pending.set(h.memberId.toHexString(), (pending.get(h.memberId.toHexString()) ?? 0) + h.outstandingPaise);
+
+  const ids = new Set([...acc.keys(), ...[...left.entries()].filter(([, v]) => v > 0).map(([k]) => k), ...pending.keys()]);
+  const members = await c.members.find({ organizationId: ctx.orgId, _id: { $in: [...ids].map((x) => new ObjectId(x)) } }, { projection: { name: 1, membershipNumber: 1, position: 1 } }).toArray();
+  const rows: ActivityRow[] = members
+    .sort(memberOrder)
+    .map((m) => {
+      const id = m._id.toHexString();
+      const a = acc.get(id) ?? { haptaPaise: 0, upadInterestPaise: 0, upadReturnedPaise: 0, upadGivenPaise: 0, withdrawnPaise: 0, upadCashPaise: 0 };
+      const upadInterestPaise = a.upadCashPaise - a.upadReturnedPaise;
+      return {
+        memberId: m._id,
+        name: m.name,
+        membershipNumber: m.membershipNumber,
+        haptaPaise: a.haptaPaise,
+        upadInterestPaise,
+        upadReturnedPaise: a.upadReturnedPaise,
+        totalInPaise: a.haptaPaise + a.upadCashPaise,
+        upadGivenPaise: a.upadGivenPaise,
+        withdrawnPaise: a.withdrawnPaise,
+        upadLeftPaise: Math.max(0, left.get(id) ?? 0),
+        haptaPendingPaise: pending.get(id) ?? 0,
+      };
+    })
+    .filter((r) => r.haptaPaise || r.upadInterestPaise || r.upadReturnedPaise || r.upadGivenPaise || r.withdrawnPaise || r.upadLeftPaise || r.haptaPendingPaise);
+  const t = (k: keyof ActivityRow) => rows.reduce((s, r) => s + (r[k] as number), 0);
+  return {
+    rows,
+    totals: {
+      haptaPaise: t("haptaPaise"),
+      upadInterestPaise: t("upadInterestPaise"),
+      upadReturnedPaise: t("upadReturnedPaise"),
+      totalInPaise: t("totalInPaise"),
+      upadGivenPaise: t("upadGivenPaise"),
+      withdrawnPaise: t("withdrawnPaise"),
+      upadLeftPaise: t("upadLeftPaise"),
+      haptaPendingPaise: t("haptaPendingPaise"),
+    },
   };
 }

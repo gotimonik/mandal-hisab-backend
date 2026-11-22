@@ -83,6 +83,7 @@ export async function cashBook(ctx: OrgContext, q: z.infer<typeof CashBookQuery>
       description: t?.description ?? "",
       type,
       isReversal: l.transactionType === "reversal",
+      memberId: t?.memberId ?? null,
       memberName: t?.memberId ? mm.get(t.memberId.toHexString()) ?? null : null,
       accountName: an.get(l.accountKey) ?? "",
       receiptPaise: l.debitPaise,
