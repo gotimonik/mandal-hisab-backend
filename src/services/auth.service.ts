@@ -42,6 +42,7 @@ export function publicUser(u: UserDoc) {
     isPlatformAdmin: u.isPlatformAdmin,
     status: u.status,
     language: u.language ?? null,
+    pushEnabled: u.pushEnabled !== false,
     createdAt: u.createdAt,
   };
 }
@@ -268,7 +269,7 @@ export async function changePassword(auth: AuthContext, current: string, next: s
   return { ok: true };
 }
 
-export const ProfileSchema = z.object({ name: z.string().trim().min(2).max(100).optional(), phone, language: z.enum(["en", "gu", "hi"]).optional() });
+export const ProfileSchema = z.object({ name: z.string().trim().min(2).max(100).optional(), phone, language: z.enum(["en", "gu", "hi"]).optional(), pushEnabled: z.boolean().optional() });
 
 export async function updateProfile(auth: AuthContext, input: z.infer<typeof ProfileSchema>) {
   const c = await cols();
@@ -276,6 +277,8 @@ export async function updateProfile(auth: AuthContext, input: z.infer<typeof Pro
   if (input.name) $set.name = input.name;
   if (input.phone !== undefined) $set.phone = input.phone;
   if (input.language) $set.language = input.language;
+  // the account-wide switch for phone push notifications (Settings → Notifications)
+  if (input.pushEnabled !== undefined) $set.pushEnabled = input.pushEnabled;
   const u = await c.users.findOneAndUpdate({ _id: auth.user._id }, { $set }, { returnDocument: "after" });
   return publicUser(u!);
 }

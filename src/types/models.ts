@@ -35,6 +35,8 @@ export interface UserDoc extends Timestamps {
   sessionVersion: number;
   /** Language picked in the app (English / ગુજરાતી / हिन्दी): notifications and pushes use it. */
   language?: "en" | "gu" | "hi";
+  /** Phone push notifications for this account: false = never push to any of their phones (absent = on). In-app notifications still show. */
+  pushEnabled?: boolean;
   /** Personal Hisab: when the starter wallet and categories were made (first visit). */
   personalSetupAt?: Date;
   /** Personal Hisab: overall monthly spending limit; null/absent = none. */

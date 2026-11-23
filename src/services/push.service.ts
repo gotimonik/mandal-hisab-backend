@@ -20,7 +20,10 @@ export const PushDeviceSchema = z.object({
   platform: z.enum(["ios", "android"]),
 });
 
-/** The app registers its push token after sign-in (and whenever Firebase gives it a new one). */
+/**
+ * The app registers its push token after sign-in (and whenever Firebase gives it a new one).
+ * Returns whether push notifications are on for the account, so the app can show it.
+ */
 export async function registerDevice(auth: AuthContext, input: z.infer<typeof PushDeviceSchema>) {
   const c = await cols();
   const now = new Date();
@@ -30,7 +33,7 @@ export async function registerDevice(auth: AuthContext, input: z.infer<typeof Pu
     { $set: { userId: auth.user._id, platform: input.platform, sessionId: auth.session._id, lastSeenAt: now }, $setOnInsert: { _id: new ObjectId(), token: input.token, createdAt: now } },
     { upsert: true },
   );
-  return { ok: true };
+  return { ok: true, enabled: auth.user.pushEnabled !== false };
 }
 
 /** Signing out on the phone stops pushes to it. */
@@ -89,12 +92,16 @@ export function queuePush(notificationId: ObjectId) {
   })();
 }
 
-/** Push one notification to all of its user's phones (exactly once). */
+/** Push one notification to all of its user's phones (exactly once), unless they turned push notifications off. */
 export async function sendNotificationPush(notificationId: ObjectId) {
   const c = await cols();
   // claim it, so retries / duplicate calls never push twice
   const n = await c.notifications.findOneAndUpdate({ _id: notificationId, pushedAt: { $in: [null, undefined] } }, { $set: { pushedAt: new Date() } });
   if (!n) return 0;
+  // the person switched push notifications off for their whole account: still in the app's bell, never pushed
+  // (claimed above anyway, so turning them back on never sends old ones)
+  const owner = await c.users.findOne({ _id: n.userId }, { projection: { pushEnabled: 1 } });
+  if (owner?.pushEnabled === false) return 0;
   const devices = await c.pushDevices.find({ userId: n.userId }).toArray();
   if (!devices.length) return 0;
   const [badge, user, org] = await Promise.all([

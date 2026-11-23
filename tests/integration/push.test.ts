@@ -67,6 +67,36 @@ describe("phone push notifications", () => {
 
   });
 
+  it("never pushes to any phone when the account turned push notifications off", async () => {
+    const o = await setupOrg();
+    const c = await cols();
+    const phone = token();
+    const tablet = token();
+    expect((await ok(api("POST", "/me/push-devices", { token: o.admin.token, body: { token: phone, platform: "android" } }))).enabled).toBe(true);
+    await ok(api("POST", "/me/push-devices", { token: o.admin.token, body: { token: tablet, platform: "ios" } }));
+    const push = async () => {
+      const id = new ObjectId();
+      await c.notifications.insertOne({ _id: id, organizationId: new ObjectId(o.orgId), userId: new ObjectId(o.admin.userId), type: "test", title: "T", body: "B", dedupeKey: uniq(), readAt: null, createdAt: new Date() });
+      const before = sentPushes.length;
+      await sendNotificationPush(id);
+      return { id, tokens: sentPushes.slice(before).map((p) => p.token) };
+    };
+
+    // off (from the website or the app): nothing goes to any phone, but the notification is still in the app
+    const off = await ok(api("PATCH", "/auth/me", { token: o.admin.token, body: { pushEnabled: false } }));
+    expect(off.pushEnabled).toBe(false);
+    const quiet = await push();
+    expect(quiet.tokens).toEqual([]);
+    expect(await c.notifications.countDocuments({ _id: quiet.id })).toBe(1);
+    // the app re-registering keeps it off, and tells the app so
+    expect((await ok(api("POST", "/me/push-devices", { token: o.admin.token, body: { token: phone, platform: "android" } }))).enabled).toBe(false);
+    expect((await ok(api("GET", "/auth/me", { token: o.admin.token }))).user.pushEnabled).toBe(false);
+    // turning it back on pushes new ones to every phone — never the ones from while it was off
+    await ok(api("PATCH", "/auth/me", { token: o.admin.token, body: { pushEnabled: true } }));
+    expect((await push()).tokens.sort()).toEqual([phone, tablet].sort());
+    expect(await sendNotificationPush(quiet.id)).toBe(0);
+  });
+
   it("writes notifications and pushes in each person's own language", async () => {
     const o = await setupOrg("Jay Ambe Mandal");
     const member = await ok(api("POST", `/orgs/${o.orgId}/members`, { token: o.admin.token, body: { name: "Kiran Shah" } }));

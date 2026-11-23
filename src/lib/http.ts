@@ -5,6 +5,7 @@ import { AppError, badRequest } from "./errors";
 import { authenticate, requireOrgAccess, type AuthContext, type OrgAccessOptions, type OrgContext } from "./auth";
 import type { Permission } from "./permissions";
 import { ensureIndexes } from "./collections";
+import { isLang, translateResult, translateText, type Lang } from "./i18n/translate";
 
 export type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
@@ -74,10 +75,27 @@ function corsHeaders(req: NextRequest): Record<string, string> {
   if (origin && allowed.includes(origin)) {
     h["Access-Control-Allow-Origin"] = origin;
     h["Access-Control-Allow-Methods"] = "GET,POST,PATCH,PUT,DELETE,OPTIONS";
-    h["Access-Control-Allow-Headers"] = "Authorization,Content-Type,Idempotency-Key,X-Personal-Book";
+    h["Access-Control-Allow-Headers"] = "Authorization,Content-Type,Idempotency-Key,X-Personal-Book,X-Lang";
     h["Access-Control-Max-Age"] = "600";
   }
   return h;
+}
+
+/** The app's language, sent by the frontend as X-Lang (English when missing). */
+export function requestLang(req: NextRequest): Lang {
+  const v = req.headers.get("x-lang");
+  return isLang(v) ? v : "en";
+}
+
+/** Translate an error body's message and field messages. */
+function localizeError(body: unknown, lang: Lang): unknown {
+  if (lang === "en") return body;
+  const err = (body as { error?: { message?: string; details?: unknown } }).error;
+  if (!err) return body;
+  const details = Array.isArray(err.details)
+    ? err.details.map((d) => (d && typeof d === "object" && typeof (d as { message?: unknown }).message === "string" ? { ...d, message: translateText((d as { message: string }).message, lang) } : d))
+    : err.details;
+  return { error: { ...err, message: err.message ? translateText(err.message, lang) : err.message, details } };
 }
 
 export function errorResponse(e: unknown): { status: number; body: unknown } {
@@ -103,6 +121,7 @@ export function errorResponse(e: unknown): { status: number; body: unknown } {
 export function createApiHandler(router: Router, basePath: string) {
   const handle = async (req: NextRequest): Promise<Response> => {
     const cors = corsHeaders(req);
+    const lang = requestLang(req);
     if (req.method === "OPTIONS") return new NextResponse(null, { status: 204, headers: cors });
     try {
       const url = new URL(req.url);
@@ -112,7 +131,7 @@ export function createApiHandler(router: Router, basePath: string) {
       if (!route) {
         const status = pathMatched ? 405 : 404;
         return NextResponse.json(
-          { error: { code: status === 405 ? "BAD_REQUEST" : "NOT_FOUND", message: status === 405 ? "Method not allowed" : "Not found" } },
+          localizeError({ error: { code: status === 405 ? "BAD_REQUEST" : "NOT_FOUND", message: status === 405 ? "Method not allowed" : "Not found" } }, lang),
           { status, headers: cors },
         );
       }
@@ -123,10 +142,12 @@ export function createApiHandler(router: Router, basePath: string) {
         for (const [k, v] of Object.entries(cors)) result.headers.set(k, v);
         return result;
       }
-      return NextResponse.json({ data: result ?? null }, { status: req.method === "POST" ? 200 : 200, headers: cors });
+      // report rows carry fixed English names (ledger accounts, sections); elsewhere `name` is editable text
+      const data = translateResult(result ?? null, lang, { names: segments.includes("reports") });
+      return NextResponse.json({ data }, { status: 200, headers: cors });
     } catch (e) {
       const { status, body } = errorResponse(e);
-      return NextResponse.json(body, { status, headers: cors });
+      return NextResponse.json(localizeError(body, lang), { status, headers: cors });
     }
   };
   return handle;
