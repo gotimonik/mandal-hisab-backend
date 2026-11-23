@@ -6,9 +6,12 @@ import * as pushService from "@/services/push.service";
 import { listNotifications, markRead } from "@/services/notification.service";
 import { email, pagination } from "@/validators/common";
 import { parseObjectId } from "@/lib/auth";
+import { publicStats } from "@/services/public-stats.service";
 
 export function registerAuthRoutes(r: Router) {
   r.get("/health", async () => ({ ok: true, time: new Date().toISOString() }));
+  // Public website: platform-wide totals only (no sign-in)
+  r.get("/public/stats", async () => publicStats());
 
   r.post("/auth/register", async (req) => authService.register(await req.body(authService.RegisterSchema), req.ip));
   r.post("/auth/login", async (req) =>
