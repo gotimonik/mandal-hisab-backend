@@ -10,7 +10,7 @@ import type { OrgContext } from "@/lib/auth";
 import type { OrganizationDoc, PaymentAllocation, PaymentDoc, PaymentKind } from "@/types/models";
 import { dateOnly, idempotencyKey, money, optText, reason } from "@/validators/common";
 import { postMemberEntry } from "./member-ledger.service";
-import { INCOME_KEYS, MEMBER_FUNDS, faKey, postTransaction, reverseTransaction, type LedgerLine } from "./ledger.service";
+import { INCOME_KEYS, MEMBER_FUNDS, OPENING_EQUITY, faKey, postTransaction, reverseTransaction, type LedgerLine } from "./ledger.service";
 import { cancelReceiptFor, issueReceipt } from "./receipt.service";
 import { requireAccount } from "./account.service";
 import { notifyMember, notifyRoles } from "./notification.service";
@@ -354,16 +354,24 @@ async function verifyInSession(ctx: OrgContext, paymentId: ObjectId, accountOver
     }
   }
 
-  const principal = p.allocations.reduce((s, a) => s + a.amountPaise, 0);
+  // old hapta brought in from a paper hisab whose savings already include it: it only adds to cash
+  const held =
+    p.kind === "hapta" && p.allocations.length
+      ? new Set((await c.installments.find({ _id: { $in: p.allocations.map((a) => a.installmentId) }, inSavings: true }, { session, projection: { _id: 1 } }).toArray()).map((i) => i._id.toHexString()))
+      : new Set<string>();
+  const isHeld = (a: { installmentId: ObjectId }) => held.has(a.installmentId.toHexString());
+  const heldPaise = p.allocations.filter(isHeld).reduce((s, a) => s + a.amountPaise, 0);
+  const principal = p.allocations.reduce((s, a) => s + a.amountPaise, 0) - heldPaise;
   const savings = p.kind === "hapta" && ctx.org.settings.haptaTreatment === "member_savings";
   const penalty = p.allocations.reduce((s, a) => s + a.penaltyPaise, 0);
   const lines: LedgerLine[] = [{ accountKey: faKey(account._id), debitPaise: p.amountPaise }];
   if (p.kind === "hapta") {
     // Member-savings Mandals: hapta belongs to the member (liability), not Mandal income.
     if (savings) for (const a of p.allocations) {
-      if (a.amountPaise > 0) lines.push({ accountKey: MEMBER_FUNDS, creditPaise: a.amountPaise, memberId: p.memberId });
+      if (a.amountPaise > 0 && !isHeld(a)) lines.push({ accountKey: MEMBER_FUNDS, creditPaise: a.amountPaise, memberId: p.memberId });
     }
     else if (principal > 0) lines.push({ accountKey: INCOME_KEYS.hapta, creditPaise: principal });
+    if (heldPaise > 0) lines.push({ accountKey: OPENING_EQUITY, creditPaise: heldPaise });
     if (penalty > 0) lines.push({ accountKey: INCOME_KEYS.penalty, creditPaise: penalty });
   } else {
     lines.push({ accountKey: KIND_INCOME[p.kind], creditPaise: p.amountPaise });
@@ -417,7 +425,7 @@ async function verifyInSession(ctx: OrgContext, paymentId: ObjectId, accountOver
   await c.payments.updateOne({ _id: p._id }, { $set: { transactionId: txn._id, receiptId: receipt._id } }, { session });
   if (savings) {
     for (const a of p.allocations) {
-      if (a.amountPaise <= 0) continue;
+      if (a.amountPaise <= 0 || isHeld(a)) continue;
       const inst = im.get(a.installmentId.toHexString());
       const due = insts.find((i) => i._id.equals(a.installmentId)) as { dueDate?: Date } | undefined;
       await postMemberEntry(

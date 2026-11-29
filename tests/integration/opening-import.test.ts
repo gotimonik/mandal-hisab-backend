@@ -168,3 +168,95 @@ describe("bringing in an existing Mandal from paper", () => {
     expect(r.error?.message).toMatch(/already been recorded/);
   });
 });
+
+describe("bringing in hapta still unpaid on paper", () => {
+  const cutover = lastDayOfPrevMonth();
+  const label = () => {
+    const [y, m] = cutover.split("-").map(Number);
+    return `Old hapta up to ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]} ${y}`;
+  };
+  const setup = async (name: string, haptaInSavings: boolean) => {
+    const o = await createMandal(name);
+    const st = await ok(api("GET", `/orgs/${o.orgId}/opening-import`, { token: o.admin.token }));
+    const body = {
+      cutoverDate: cutover,
+      cash: "50000",
+      haptaAmount: "500",
+      haptaInSavings,
+      members: [
+        { memberId: st.members[0]._id, name: "Org Admin", savings: "20000" },
+        { name: "Bhavesh Patel", shares: 2, savings: "30000", haptaDue: "1500" },
+        { name: "Chetna Shah", savings: "0", haptaDue: "500" },
+      ],
+    };
+    return { o, body, run: (dryRun: boolean) => api("POST", `/orgs/${o.orgId}/opening-import`, { token: o.admin.token, body: { ...body, dryRun } }) };
+  };
+  const bhaveshOf = async (o: Mandal) => (await ok(api("GET", `/orgs/${o.orgId}/members`, { token: o.admin.token }))).items.find((m: { name: string }) => m.name === "Bhavesh Patel");
+  const balance = async (o: Mandal, id: string) => (await ok(api("GET", `/orgs/${o.orgId}/members/${id}/ledger`, { token: o.admin.token }))).currentBalancePaise;
+
+  it("shows the unpaid hapta in the tally and brings it in as a due in the closing month", async () => {
+    const { o, run } = await setup("Arrears Mandal", false);
+    const chk = await ok(run(true));
+    expect(chk.errors).toEqual([]);
+    expect(chk.totals).toMatchObject({ haptaDuePaise: 200_000, haptaDueMembers: 2, mandalOwnPaise: 0 });
+    const r = await ok(run(false));
+    expect(r.imported).toBe(true);
+    const st = await ok(api("GET", `/orgs/${o.orgId}/opening-import`, { token: o.admin.token }));
+    expect(st.done).toMatchObject({ haptaDuePaise: 200_000 });
+    expect(st.done.haptaInSavings).toBeUndefined();
+
+    // the closing month lists only the two old dues; nobody shows as "not on the hapta"
+    const prev = await ok(api("GET", `/orgs/${o.orgId}/monthly?month=${cutover.slice(0, 7)}`, { token: o.admin.token }));
+    expect(prev.rows).toHaveLength(2);
+    expect(prev.notEnrolled).toEqual([]);
+    const row = prev.rows.find((x: { member: { name: string } }) => x.member.name === "Bhavesh Patel");
+    expect(row).toMatchObject({ periodLabel: label(), outstandingPaise: 150_000, status: "overdue" });
+    // this month is the normal hapta for everyone
+    const now = await ok(api("GET", `/orgs/${o.orgId}/monthly?month=${thisMonth()}`, { token: o.admin.token }));
+    expect(now.rows).toHaveLength(3);
+
+    // moving the start month keeps the old dues
+    await ok(api("POST", `/orgs/${o.orgId}/monthly-hapta/start`, { token: o.admin.token, body: { startMonth: thisMonth() } }));
+    const again = await ok(api("GET", `/orgs/${o.orgId}/monthly?month=${cutover.slice(0, 7)}`, { token: o.admin.token }));
+    expect(again.rows).toHaveLength(2);
+
+    // collected like any hapta: it goes into the member's savings
+    const b = await bhaveshOf(o);
+    const fresh = again.rows.find((x: { member: { name: string } }) => x.member.name === "Bhavesh Patel");
+    await ok(api("POST", `/orgs/${o.orgId}/monthly/collect`, { token: o.admin.token, body: { installmentId: fresh.installmentId, amount: "1500", date: todayIST(), idempotencyKey: uniq("c") } }));
+    expect(await balance(o, b._id)).toBe(3_150_000);
+    const d = await ok(api("GET", `/orgs/${o.orgId}/dashboard`, { token: o.admin.token }));
+    expect(d.totals.mandalCashPaise).toBe(5_150_000);
+
+    // once some is collected the "already in savings" answer can't change
+    const sw = await api("POST", `/orgs/${o.orgId}/opening-import/hapta-in-savings`, { token: o.admin.token, body: { inSavings: true } });
+    expect(sw.status).toBe(400);
+  });
+
+  it("already in members' savings: collecting it only adds to cash", async () => {
+    const { o, run } = await setup("Arrears In Savings", true);
+    const r = await ok(run(false));
+    expect(r.totals.mandalOwnPaise).toBe(200_000);
+    const b = await bhaveshOf(o);
+    const prev = await ok(api("GET", `/orgs/${o.orgId}/monthly?month=${cutover.slice(0, 7)}`, { token: o.admin.token }));
+    const row = prev.rows.find((x: { member: { name: string } }) => x.member.name === "Bhavesh Patel");
+    await ok(api("POST", `/orgs/${o.orgId}/monthly/collect`, { token: o.admin.token, body: { installmentId: row.installmentId, amount: "1000", date: todayIST(), idempotencyKey: uniq("c") } }));
+    expect(await balance(o, b._id)).toBe(3_000_000);
+    const d = await ok(api("GET", `/orgs/${o.orgId}/dashboard`, { token: o.admin.token }));
+    expect(d.totals.mandalCashPaise).toBe(5_100_000);
+    expect(d.totals.totalMemberBalancesPaise).toBe(5_000_000);
+  });
+
+  it("the answer can be changed after the import, before anything is collected", async () => {
+    const { o, run } = await setup("Arrears Switch", false);
+    await ok(run(false));
+    await ok(api("POST", `/orgs/${o.orgId}/opening-import/hapta-in-savings`, { token: o.admin.token, body: { inSavings: true } }));
+    const st = await ok(api("GET", `/orgs/${o.orgId}/opening-import`, { token: o.admin.token }));
+    expect(st.done).toMatchObject({ haptaInSavings: true, mandalOwnPaise: 200_000 });
+    const b = await bhaveshOf(o);
+    const prev = await ok(api("GET", `/orgs/${o.orgId}/monthly?month=${cutover.slice(0, 7)}`, { token: o.admin.token }));
+    const row = prev.rows.find((x: { member: { name: string } }) => x.member.name === "Bhavesh Patel");
+    await ok(api("POST", `/orgs/${o.orgId}/monthly/collect`, { token: o.admin.token, body: { installmentId: row.installmentId, amount: "1500", date: todayIST(), idempotencyKey: uniq("c") } }));
+    expect(await balance(o, b._id)).toBe(3_000_000);
+  });
+});

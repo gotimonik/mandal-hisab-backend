@@ -93,14 +93,15 @@ export async function setupMonthlyHapta(ctx: OrgContext, input: z.infer<typeof S
  * active pays from the first month (nobody owes a joining amount); otherwise a member who joined
  * later starts in their joining month and owes the joining amount as usual.
  */
-export async function rebuildMonthlyHapta(ctx: OrgContext, opts: { startMonth: string; amountPaise?: number; dueDay?: number; founders: boolean }) {
+export async function rebuildMonthlyHapta(ctx: OrgContext, opts: { startMonth: string; amountPaise?: number; dueDay?: number; founders: boolean; keepOpening?: boolean }) {
   const c = await cols();
   const s = await primaryScheme(ctx.orgId);
   if (!s) throw badRequest("Set up the monthly hapta first");
   const start = firstOfMonth(opts.startMonth);
   const amountPaise = opts.amountPaise ?? s.amountPaise;
   const dueDay = opts.dueDay ?? s.dueDay ?? ctx.org.settings.monthlyHapta?.dueDay ?? 10;
-  await c.installments.deleteMany({ organizationId: ctx.orgId, schemeId: s._id });
+  // keepOpening: hapta brought in from the paper hisab stays (it isn't part of the schedule)
+  await c.installments.deleteMany({ organizationId: ctx.orgId, schemeId: s._id, ...(opts.keepOpening ? { amountSource: { $ne: "opening" } } : {}) });
   await c.memberSchemeEnrollments.deleteMany({ organizationId: ctx.orgId, schemeId: s._id });
   const amountChanged = amountPaise !== s.amountPaise;
   await c.haptaSchemes.updateOne(
@@ -124,6 +125,14 @@ export async function rebuildMonthlyHapta(ctx: OrgContext, opts: { startMonth: s
   const members = await c.members.find({ organizationId: ctx.orgId, status: "active" }, { projection: { haptaShares: 1, joiningDate: 1 } }).toArray();
   const startOf = (m: (typeof members)[number]) => (!opts.founders && m.joiningDate > lastOfMonth(opts.startMonth) ? firstOfMonth(monthOf(m.joiningDate)) : start);
   const r = await enrollMembers(ctx, s._id, { members: members.map((m) => ({ memberId: m._id.toHexString(), amount: null, startDate: startOf(m), shares: m.haptaShares ?? 1 })) });
+  if (opts.keepOpening) {
+    // the kept brought-in hapta moves to each member's new enrolment
+    const kept = await c.installments.find({ organizationId: ctx.orgId, schemeId: s._id, amountSource: "opening" }, { projection: { memberId: 1 } }).toArray();
+    if (kept.length) {
+      const es = await c.memberSchemeEnrollments.find({ organizationId: ctx.orgId, schemeId: s._id, memberId: { $in: kept.map((k) => k.memberId) } }, { projection: { memberId: 1 } }).toArray();
+      for (const e of es) await c.installments.updateMany({ organizationId: ctx.orgId, schemeId: s._id, amountSource: "opening", memberId: e.memberId }, { $set: { enrollmentId: e._id } });
+    }
+  }
   // joining amounts: founders owe none; with joining dates, whoever now starts late owes one
   const onTime = members.filter((m) => startOf(m).getTime() === start.getTime()).map((m) => m._id);
   if (onTime.length) await c.members.updateMany({ organizationId: ctx.orgId, _id: { $in: onTime }, "joining.status": "due" }, { $unset: { joining: "" } });
@@ -154,7 +163,7 @@ export async function changeHaptaStart(ctx: OrgContext, input: z.infer<typeof Ch
     throw badRequest("Hapta has already been collected, so the start month can't move. If those entries were a mistake, reset the money first (Settings → Start the hisab afresh).");
   }
   const before = monthOf(s.startDate);
-  const r = await rebuildMonthlyHapta(ctx, { startMonth: input.startMonth, founders: input.founders });
+  const r = await rebuildMonthlyHapta(ctx, { startMonth: input.startMonth, founders: input.founders, keepOpening: true });
   await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "monthly_hapta.start_changed", entityType: "scheme", entityId: s._id, before: { startMonth: before }, after: { startMonth: input.startMonth, founders: input.founders } });
   return r;
 }
@@ -246,7 +255,7 @@ export async function monthView(ctx: OrgContext, q: z.infer<typeof MonthQuery>) 
   const to = lastOfMonth(m);
   // round 1: schemes (incl. the primary one) and the month's hapta cash, in parallel
   const [schemes, [cash]] = await Promise.all([
-    c.haptaSchemes.find({ organizationId: ctx.orgId }, { projection: { name: 1, graceDays: 1, isPrimary: 1, status: 1 } }).toArray(),
+    c.haptaSchemes.find({ organizationId: ctx.orgId }, { projection: { name: 1, graceDays: 1, isPrimary: 1, status: 1, startDate: 1 } }).toArray(),
     // Cash actually received during the month for hapta (by payment date, net of reversals).
     c.ledgerEntries
       .aggregate<{ v: number }>([
@@ -271,7 +280,8 @@ export async function monthView(ctx: OrgContext, q: z.infer<typeof MonthQuery>) 
       .sort({ date: 1 })
       .toArray(),
     // Active members who have no installment this month (not enrolled / joined later).
-    schemeId && primary && schemeId.equals(primary._id)
+    // (a month before the hapta starts — e.g. old hapta brought in for the closing month — has nobody missing)
+    schemeId && primary && schemeId.equals(primary._id) && m >= monthOf(primary.startDate)
       ? c.members.find({ organizationId: ctx.orgId, status: "active", _id: { $nin: insts.map((i) => i.memberId) } }, { projection: { name: 1, membershipNumber: 1 } }).sort({ position: 1, name: 1 }).toArray()
       : Promise.resolve([]),
   ]);

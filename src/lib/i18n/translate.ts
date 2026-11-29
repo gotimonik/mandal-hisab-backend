@@ -190,7 +190,10 @@ export function translateResult<T>(value: T, lang: Lang, opts: { names?: boolean
     if (typeof v === "string") {
       if (key && (SKIP_KEYS.has(key) || /Id$|Ids$|At$|Date$|Number$/.test(key))) return v;
       if (key === "name" && !opts.names) return v;
-      if (key === "periodLabel") return translateMonths(v, lang);
+      if (key === "periodLabel") {
+        const t = translateText(v, lang);
+        return t !== v ? t : translateMonths(v, lang);
+      }
       return translateText(v, lang);
     }
     if (Array.isArray(v)) return v.map((x) => walk(x, key, depth + 1));

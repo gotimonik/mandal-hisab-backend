@@ -164,6 +164,10 @@ export interface OpeningImportState {
   mandalOwnPaise: number;
   /** the unpaid upad interest was already added to members' savings on paper */
   interestInSavings?: boolean;
+  /** hapta still unpaid on the paper hisab, brought in as one due per member in the closing month */
+  haptaDuePaise?: number;
+  /** that unpaid hapta was already added to members' savings on paper */
+  haptaInSavings?: boolean;
   note?: string;
 }
 
@@ -513,7 +517,13 @@ export interface InstallmentDoc extends Timestamps {
   penaltyPaidPaise: number;
   state: InstallmentState;
   stateReason?: string;
-  amountSource: "scheme" | "member" | "override" | "revision";
+  /** "opening": hapta still unpaid on the paper hisab, brought in by the opening import (sequence 0) */
+  amountSource: "scheme" | "member" | "override" | "revision" | "opening";
+  /**
+   * Brought-in unpaid hapta that the paper savings already include: when it is paid it only adds
+   * to cash (Cr opening equity) — it is not added to the member's savings again.
+   */
+  inSavings?: boolean;
   /** hapta shares this installment was generated for (amountPaise already includes them). Default 1. */
   shares?: number;
   history: { at: Date; by: Id; action: string; from?: unknown; to?: unknown; reason?: string }[];

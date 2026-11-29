@@ -4,7 +4,7 @@ import { cols } from "@/lib/collections";
 import { withTransaction } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { badRequest, conflict } from "@/lib/errors";
-import { formatDateOnly, todayIn } from "@/lib/dates";
+import { formatDateOnly, monthLabel, todayIn } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
 import type { FundLoanDoc, MemberDoc, OpeningImportState } from "@/types/models";
 import { dateOnly, money, optText, phone, rateString } from "@/validators/common";
@@ -25,6 +25,9 @@ import { refreshDuesFor } from "./fund-loan.service";
  *     paid. No cash moves (the money left the Mandal years ago): Dr upad given / Cr opening equity.
  *     Interest is charged from the month after the cutover; unpaid interest becomes a due in the
  *     cutover month, collected like any other.
+ *   - hapta a member still owed on paper: one hapta due in the cutover month (sequence 0 of their
+ *     monthly hapta), collected like any other. If the paper savings already include it, collecting
+ *     it only adds to cash (Cr opening equity); otherwise it goes into their savings as usual.
  *   - cash in hand: the cash account's opening balance.
  *
  * What is left — cash + upad − members' savings — is the Mandal's own money (sits in opening
@@ -61,6 +64,8 @@ const MemberRow = z.object({
   joiningDate: dateOnly.optional(),
   shares: z.coerce.number().int().min(1, "At least 1 share").max(50, "At most 50 shares").default(1),
   savings: money({ allowZero: true }).default(0),
+  /** hapta still unpaid on the closing date (all old months together) */
+  haptaDue: money({ allowZero: true }).default(0),
   upads: z.array(UpadRow).max(20).default([]),
 });
 
@@ -79,6 +84,11 @@ export const OpeningImportSchema = z.object({
    * collected it only adds to cash and is not shared out to members again.
    */
   interestInSavings: z.boolean().default(false),
+  /**
+   * The unpaid hapta has already been added to members' savings on paper: when it is collected it
+   * only adds to cash and is not added to their savings again.
+   */
+  haptaInSavings: z.boolean().default(false),
   note: optText(300),
   members: z.array(MemberRow).min(1, "Add at least one member").max(MAX_MEMBERS),
   dryRun: z.boolean().default(true),
@@ -210,12 +220,15 @@ export async function importOpening(ctx: OrgContext, input: OpeningImportInput) 
     upadCount: sum((r) => r.input.upads.length),
     upadPaise: sum((r) => r.input.upads.reduce((s, u) => s + u.amount, 0)),
     interestDuePaise: sum((r) => r.input.upads.reduce((s, u) => s + u.interestDue, 0)),
+    haptaDuePaise: sum((r) => r.input.haptaDue),
+    haptaDueMembers: rows.filter((r) => r.input.haptaDue > 0).length,
     cashPaise: input.cash,
     mandalOwnPaise: 0,
     haptaPerMonthPaise: 0,
   };
-  // interest already in members' savings is money still to come in for that
-  totals.mandalOwnPaise = totals.cashPaise + totals.upadPaise + (input.interestInSavings ? totals.interestDuePaise : 0) - totals.savingsPaise;
+  // interest / hapta already in members' savings is money still to come in for that
+  totals.mandalOwnPaise =
+    totals.cashPaise + totals.upadPaise + (input.interestInSavings ? totals.interestDuePaise : 0) + (input.haptaInSavings ? totals.haptaDuePaise : 0) - totals.savingsPaise;
   totals.haptaPerMonthPaise = totals.shares * input.haptaAmount;
   if (totals.mandalOwnPaise < 0) {
     warnings.push({ row: 0, message: "Cash + upad is less than members' savings — the Mandal is short. Check the figures; if it's right, the shortfall shows as a loss." });
@@ -273,6 +286,10 @@ export async function importOpening(ctx: OrgContext, input: OpeningImportInput) 
   }
   await rebuildMonthlyHapta(ctx, { startMonth: haptaStartMonth, amountPaise: input.haptaAmount, dueDay: input.haptaDueDay, founders: true });
 
+  // enrolments made by the rebuild: the old unpaid hapta goes on each member's monthly hapta
+  const scheme = await primaryScheme(ctx.orgId);
+  const enrolments = scheme ? await c.memberSchemeEnrollments.find({ organizationId: ctx.orgId, schemeId: scheme._id, memberId: { $in: memberIds } }).toArray() : [];
+
   // 3. money — all or nothing
   const cash = await c.financialAccounts.findOne({ organizationId: ctx.orgId, type: "cash", isActive: true }, { sort: { createdAt: 1 } });
   if (!cash) throw badRequest("Create a cash account first");
@@ -288,6 +305,7 @@ export async function importOpening(ctx: OrgContext, input: OpeningImportInput) 
     cashPaise: totals.cashPaise,
     mandalOwnPaise: totals.mandalOwnPaise,
     ...(input.interestInSavings && totals.interestDuePaise > 0 ? { interestInSavings: true } : {}),
+    ...(totals.haptaDuePaise > 0 ? { haptaDuePaise: totals.haptaDuePaise, ...(input.haptaInSavings ? { haptaInSavings: true } : {}) } : {}),
     note: input.note,
   };
   const loans: FundLoanDoc[] = await withTransaction(async (session) => {
@@ -346,6 +364,35 @@ export async function importOpening(ctx: OrgContext, input: OpeningImportInput) 
         await postMemberEntry(
           { org: ctx.org, memberId, date: cutover, kind: "opening", creditPaise: r.savings, description: "Savings brought forward from the paper hisab", sourceType: "opening", sourceId, transactionId: txn._id, dedupeKey: `opening:${memberId.toHexString()}`, createdBy: by },
           session,
+        );
+      }
+      if (r.haptaDue > 0) {
+        // hapta still owed on paper: one due in the cutover month, before the first app month
+        const e = enrolments.find((x) => x.memberId.equals(memberId));
+        if (!scheme || !e) throw badRequest(`${r.name} isn't on the monthly hapta — reload the page and try again`);
+        const now = new Date();
+        await c.installments.insertOne(
+          {
+            _id: new ObjectId(),
+            organizationId: ctx.orgId,
+            schemeId: scheme._id,
+            enrollmentId: e._id,
+            memberId,
+            sequence: 0,
+            periodLabel: `Old hapta up to ${monthLabel(cutover)}`,
+            dueDate: cutover,
+            amountPaise: r.haptaDue,
+            penaltyPaise: 0,
+            paidPaise: 0,
+            penaltyPaidPaise: 0,
+            state: "active",
+            amountSource: "opening",
+            ...(input.haptaInSavings ? { inSavings: true } : {}),
+            history: [{ at: now, by, action: "brought_forward", reason: why }],
+            createdAt: now,
+            updatedAt: now,
+          },
+          { session },
         );
       }
       for (const u of r.upads) {
@@ -435,7 +482,7 @@ export async function setInterestInSavings(ctx: OrgContext, input: z.infer<typeo
   const interest = dues.reduce((s, d) => s + d.interestPaise, 0);
   await withTransaction(async (session) => {
     await c.fundLoanDues.updateMany(q, input.inSavings ? { $set: { inSavings: true, updatedAt: new Date() } } : { $unset: { inSavings: "" }, $set: { updatedAt: new Date() } }, { session });
-    const own = done.cashPaise + done.upadPaise + (input.inSavings ? interest : 0) - done.savingsPaise;
+    const own = done.cashPaise + done.upadPaise + (input.inSavings ? interest : 0) + (done.haptaInSavings ? (done.haptaDuePaise ?? 0) : 0) - done.savingsPaise;
     await c.organizations.updateOne(
       { _id: ctx.orgId },
       input.inSavings
@@ -446,4 +493,33 @@ export async function setInterestInSavings(ctx: OrgContext, input: z.infer<typeo
     await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "org.opening_import.interest_in_savings", entityType: "organization", entityId: ctx.orgId, after: { inSavings: input.inSavings, interestPaise: interest, dues: dues.length } }, session);
   });
   return { ok: true, inSavings: input.inSavings, interestPaise: interest, dues: dues.length };
+}
+
+/**
+ * Say (after the import) whether the brought-forward unpaid hapta was already added to members'
+ * savings on paper. Only before any of it is collected — once some is paid the books would no
+ * longer match.
+ */
+export async function setHaptaInSavings(ctx: OrgContext, input: z.infer<typeof InterestInSavingsSchema>) {
+  const done = ctx.org.settings.openingImport;
+  if (!done) throw badRequest("The old hisab hasn't been brought in yet");
+  const c = await cols();
+  const q = { organizationId: ctx.orgId, amountSource: "opening" as const };
+  const dues = await c.installments.find(q, { projection: { amountPaise: 1, paidPaise: 1, state: 1 } }).toArray();
+  if (!dues.length) throw badRequest("No unpaid hapta was brought in");
+  if (dues.some((d) => d.paidPaise > 0)) throw badRequest("Some of the brought-in hapta has already been collected — this can only be changed before any of it is paid");
+  const hapta = done.haptaDuePaise ?? dues.reduce((s, d) => s + d.amountPaise, 0);
+  await withTransaction(async (session) => {
+    await c.installments.updateMany(q, input.inSavings ? { $set: { inSavings: true, updatedAt: new Date() } } : { $unset: { inSavings: "" }, $set: { updatedAt: new Date() } }, { session });
+    const own = done.cashPaise + done.upadPaise + (done.interestInSavings ? done.interestDuePaise : 0) + (input.inSavings ? hapta : 0) - done.savingsPaise;
+    await c.organizations.updateOne(
+      { _id: ctx.orgId },
+      input.inSavings
+        ? { $set: { "settings.openingImport.haptaInSavings": true, "settings.openingImport.mandalOwnPaise": own, updatedAt: new Date() } }
+        : { $unset: { "settings.openingImport.haptaInSavings": "" }, $set: { "settings.openingImport.mandalOwnPaise": own, updatedAt: new Date() } },
+      { session },
+    );
+    await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "org.opening_import.hapta_in_savings", entityType: "organization", entityId: ctx.orgId, after: { inSavings: input.inSavings, haptaPaise: hapta, dues: dues.length } }, session);
+  });
+  return { ok: true, inSavings: input.inSavings, haptaPaise: hapta, dues: dues.length };
 }

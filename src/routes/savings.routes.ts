@@ -56,6 +56,7 @@ export function registerSavingsRoutes(r: Router) {
   /* ---------------- bring an existing (paper) Mandal in */
   r.get("/orgs/:orgId/opening-import", async (req) => openingImport.importStatus(await req.org("org.settings.manage")));
   r.post("/orgs/:orgId/opening-import/interest-in-savings", async (req) => openingImport.setInterestInSavings(await req.org("org.settings.manage", W), await req.body(openingImport.InterestInSavingsSchema)));
+  r.post("/orgs/:orgId/opening-import/hapta-in-savings", async (req) => openingImport.setHaptaInSavings(await req.org("org.settings.manage", W), await req.body(openingImport.InterestInSavingsSchema)));
   r.post("/orgs/:orgId/opening-import", async (req) => openingImport.importOpening(await req.org("org.settings.manage", W), await req.body(openingImport.OpeningImportSchema)));
 
   /* ---------------- hisab sheet: every member's savings, upad and dues, to share */
