@@ -130,6 +130,11 @@ describe("bringing in an existing Mandal from paper", () => {
     const bh = sheet.rows.find((r: { name: string }) => r.name === "Bhavesh Patel");
     expect(bh.sharePaise).toBe(sheet.eachPaise * 2);
     expect(bh.netPaise).toBe(bh.sharePaise - 2_000_000 - 90_000 - bh.haptaDuePaise);
+    // each member sees their own line on their page
+    const mine = await ok(api("GET", `/orgs/${o.orgId}/me/share`, { token: o.admin.token }));
+    const adminRow = sheet.rows.find((r: { memberId: string }) => r.memberId === adminMemberId);
+    expect(mine).toMatchObject({ eachPaise: sheet.eachPaise, parts: 5, shares: 2, sharePaise: adminRow.sharePaise, netPaise: adminRow.netPaise, totalPaise: sheet.totalPaise });
+    expect(mine.rows).toBeUndefined();
     // the nets add up to the cash in hand (less the rounding of each share)
     expect(sheet.cashPaise - sheet.netTotalPaise).toBeGreaterThanOrEqual(0);
     expect(sheet.cashPaise - sheet.netTotalPaise).toBeLessThan(5);

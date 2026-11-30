@@ -80,6 +80,32 @@ export async function membersSheet(ctx: OrgContext) {
   };
 }
 
+/**
+ * One member's line of the sheet, for their own page: what their shares would get if the Mandal's
+ * money (cash + upad + everything still to collect) were shared out today, and what is left for
+ * them after their own upad, upad interest and hapta due. Same figures as the sheet; nobody
+ * else's row is returned. null when they aren't an active member.
+ */
+export async function myShare(ctx: OrgContext, memberId: ObjectId) {
+  const s = await membersSheet(ctx);
+  const r = s.rows.find((x) => x.memberId.equals(memberId));
+  if (!r) return null;
+  return {
+    asOf: s.asOf,
+    totalPaise: s.totalPaise,
+    members: s.members,
+    byShares: s.byShares,
+    parts: s.parts,
+    eachPaise: s.eachPaise,
+    shares: r.shares,
+    sharePaise: r.sharePaise,
+    upadPaise: r.upadPaise,
+    interestDuePaise: r.interestDuePaise,
+    haptaDuePaise: r.haptaDuePaise,
+    netPaise: r.netPaise,
+  };
+}
+
 const MOVEMENTS = 15;
 
 /**
