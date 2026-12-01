@@ -17,6 +17,8 @@ export function registerAuthRoutes(r: Router) {
   r.post("/auth/login", async (req) =>
     authService.login(await req.body(authService.LoginSchema), { ip: req.ip, userAgent: req.userAgent }),
   );
+  r.post("/auth/oauth/nonce", async () => authService.oauthNonce());
+  r.post("/auth/oauth", async (req) => authService.oauthLogin(await req.body(authService.OAuthSchema), { ip: req.ip, userAgent: req.userAgent }));
   r.post("/auth/logout", async (req) => authService.logout(await req.auth()));
   r.post("/auth/logout-all", async (req) => authService.logoutAll(await req.auth()));
   r.get("/auth/me", async (req) => authService.me(await req.auth()));

@@ -24,7 +24,10 @@ export interface UserDoc extends Timestamps {
   name: string;
   email: string; // lower-cased, unique
   phone?: string;
+  /** Accounts made with Google / Apple get a random one: "Forgot password" sets a real password. */
   passwordHash: string;
+  /** Sign in with Google / Apple: the provider's id for this person ("sub"), once they have used it. */
+  oauth?: { google?: string; apple?: string };
   emailVerifiedAt?: Date | null;
   /** Set on accounts created after email verification became required: no sign-in until verified. Older accounts lack it. */
   mustVerifyEmail?: boolean;

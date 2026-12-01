@@ -31,6 +31,16 @@ const EnvSchema = z.object({
    * Unset = no nightly server backups.
    */
   BACKUP_ENCRYPTION_KEY: z.string().min(32, "BACKUP_ENCRYPTION_KEY must be at least 32 characters").optional(),
+  /**
+   * Sign in with Google: our OAuth client IDs (comma-separated) an ID token may be made for — the
+   * Web client ID (website + Android app) and the iOS client ID. Unset = no Google sign-in.
+   */
+  GOOGLE_CLIENT_IDS: z.string().optional(),
+  /**
+   * Sign in with Apple: the iOS bundle ID (com.mandalhisab.app, the iPhone app) and the Services
+   * ID (the website), comma-separated. Unset = no Apple sign-in.
+   */
+  APPLE_CLIENT_IDS: z.string().optional(),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024),
   /**
    * Personal Hisab bill scanning: an Anthropic API key, used to read the total, date and shop off

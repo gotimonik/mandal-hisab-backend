@@ -13,6 +13,7 @@ import { sendEmail } from "./email.service";
 import { renderEmail } from "./email-templates";
 import { email, phone } from "@/validators/common";
 import { unregisterAllDevices, unregisterSessionDevices } from "./push.service";
+import { issueNonce, nonceValid, verifyIdToken, type IdProvider } from "@/lib/id-token";
 
 export const passwordSchema = z
   .string()
@@ -181,12 +182,19 @@ export async function login(input: z.infer<typeof LoginSchema>, meta: { ip: stri
   if ((user.mustVerifyEmail || env().REQUIRE_EMAIL_VERIFICATION) && !user.emailVerifiedAt) {
     throw new AppError("EMAIL_NOT_VERIFIED", "Please verify your email address first. Open the link we emailed you, or send a new one.");
   }
+  // Upgrade old cost-12 hashes once, so later logins are fast too.
+  const userSet: Partial<UserDoc> = {};
+  if (needsRehash(user.passwordHash)) userSet.passwordHash = await hashPassword(input.password);
+  return startSession(user, meta, userSet);
+}
+
+/** A new session for a user who has proved who they are (password, or Google / Apple). */
+async function startSession(user: UserDoc, meta: { ip: string; userAgent: string }, userSet: Partial<UserDoc> = {}) {
+  const c = await cols();
   const token = randomToken();
   const now = new Date();
   const expiresAt = new Date(now.getTime() + env().SESSION_TTL_DAYS * 86_400_000);
-  // Upgrade old cost-12 hashes once, so later logins are fast too.
-  const userSet: Partial<UserDoc> = { lastLoginAt: now };
-  if (needsRehash(user.passwordHash)) userSet.passwordHash = await hashPassword(input.password);
+  userSet.lastLoginAt = now;
   await Promise.all([
     c.sessions.insertOne({
       _id: new ObjectId(),
@@ -202,6 +210,104 @@ export async function login(input: z.infer<typeof LoginSchema>, meta: { ip: stri
     c.users.updateOne({ _id: user._id }, { $set: userSet }),
   ]);
   return { token, expiresAt, user: publicUser(user) };
+}
+
+/* ------------------------------------------------------------------ Google / Apple */
+
+const PROVIDER_LABEL: Record<IdProvider, string> = { google: "Google", apple: "Apple" };
+const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+
+export const OAuthSchema = z.object({
+  provider: z.enum(["google", "apple"]),
+  idToken: z.string().min(20).max(8000),
+  /** the nonce from POST /auth/oauth/nonce, which the provider copied into the token */
+  nonce: z.string().min(10).max(200),
+  /** Apple sends the person's name to the app once, on their first sign-in — not in the token */
+  name: z.string().trim().max(100).optional(),
+});
+
+/** A nonce for one Google / Apple sign-in (10 minutes). */
+export function oauthNonce() {
+  return { nonce: issueNonce(env().AUTH_SECRET) };
+}
+
+/**
+ * Sign in — or sign up — with Google or Apple. The ID token is checked (signature, issuer, our
+ * client ID, expiry, our nonce). Then the account is:
+ *   - the one already linked to this Google / Apple id, or
+ *   - the account with the same email, linked now — only when the provider says it verified the
+ *     email (it is then marked verified here too), or
+ *   - a new account: verified email, a random password (Forgot password sets a real one).
+ */
+export async function oauthLogin(input: z.infer<typeof OAuthSchema>, meta: { ip: string; userAgent: string }) {
+  await rateLimit(`oauth-ip:${meta.ip}`, 30, 900);
+  const label = PROVIDER_LABEL[input.provider];
+  const audiences = list(input.provider === "google" ? env().GOOGLE_CLIENT_IDS : env().APPLE_CLIENT_IDS);
+  if (!audiences.length) throw badRequest(`Sign in with ${label} isn't set up yet`);
+  const failed = () => unauthorized(`Couldn't sign in with ${label}. Please try again.`);
+  let claims;
+  try {
+    claims = await verifyIdToken(input.provider, input.idToken, audiences);
+  } catch {
+    throw failed();
+  }
+  if (claims.nonce !== input.nonce || !nonceValid(env().AUTH_SECRET, input.nonce)) throw failed();
+
+  const c = await cols();
+  const sub = claims.sub;
+  const key = `oauth.${input.provider}` as const;
+  const parsedEmail = email.safeParse(claims.email ?? "");
+  const emailAddr = parsedEmail.success ? parsedEmail.data : null;
+  const verified = claims.email_verified === true || claims.email_verified === "true";
+  const now = new Date();
+
+  let user = await c.users.findOne({ [key]: sub });
+  if (!user) {
+    if (!emailAddr || !verified) throw badRequest(`${label} didn't share a verified email address. Sign up with your email instead.`);
+    user = await c.users.findOne({ email: emailAddr });
+    if (user) {
+      // the same person: the provider has verified they own this email
+      if (user.oauth?.[input.provider] && user.oauth[input.provider] !== sub) throw conflict(`This email is already linked to another ${label} account`);
+      if (user.emailVerifiedAt) {
+        await c.users.updateOne({ _id: user._id }, { $set: { [key]: sub, updatedAt: now } });
+      } else {
+        // never verified: whoever chose that password may not own the email — the password and
+        // any sessions made with it stop working (Forgot password sets a new one)
+        await c.users.updateOne({ _id: user._id }, { $set: { [key]: sub, emailVerifiedAt: now, passwordHash: await hashPassword(randomToken()), updatedAt: now }, $inc: { sessionVersion: 1 } });
+        await c.sessions.deleteMany({ userId: user._id });
+        user = { ...user, sessionVersion: user.sessionVersion + 1 };
+      }
+      user = { ...user, oauth: { ...user.oauth, [input.provider]: sub }, emailVerifiedAt: user.emailVerifiedAt ?? now };
+      await audit({ actorId: user._id, action: "user.oauth_link", entityType: "user", entityId: user._id, after: { provider: input.provider }, ip: meta.ip });
+    } else {
+      const name = (input.name || (typeof claims.name === "string" ? claims.name.trim() : "") || emailAddr.split("@")[0]).slice(0, 100);
+      const doc: UserDoc = {
+        _id: new ObjectId(),
+        name: name.length >= 2 ? name : emailAddr,
+        email: emailAddr,
+        passwordHash: await hashPassword(randomToken()),
+        oauth: { [input.provider]: sub },
+        emailVerifiedAt: now,
+        mustVerifyEmail: true,
+        isPlatformAdmin: false,
+        status: "active",
+        sessionVersion: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      try {
+        await c.users.insertOne(doc);
+      } catch (e) {
+        // two taps at once: the other one made the account
+        if (isDuplicateKeyError(e)) throw conflict("Please try again");
+        throw e;
+      }
+      user = doc;
+      await audit({ actorId: user._id, action: "user.register", entityType: "user", entityId: user._id, after: { provider: input.provider }, ip: meta.ip });
+    }
+  }
+  if (user.status !== "active") throw new AppError("FORBIDDEN", "This account has been deactivated");
+  return startSession(user, meta);
 }
 
 export async function logout(auth: AuthContext) {

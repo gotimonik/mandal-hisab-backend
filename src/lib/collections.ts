@@ -168,6 +168,8 @@ async function createIndexes() {
   const c = await cols();
   await Promise.all([
     c.users.createIndex({ email: 1 }, { unique: true }),
+    c.users.createIndex({ "oauth.google": 1 }, { unique: true, partialFilterExpression: { "oauth.google": { $type: "string" } } }),
+    c.users.createIndex({ "oauth.apple": 1 }, { unique: true, partialFilterExpression: { "oauth.apple": { $type: "string" } } }),
     c.sessions.createIndex({ tokenHash: 1 }, { unique: true }),
     c.sessions.createIndex({ userId: 1 }),
     c.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
