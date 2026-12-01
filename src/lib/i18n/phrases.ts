@@ -342,6 +342,8 @@ export const PHRASES: readonly (readonly [string, string, string])[] = [
   ["Type DELETE to confirm", "ખાતરી માટે DELETE લખો", "पुष्टि के लिए DELETE लिखें"],
   ["Make someone else an admin of {m} first", "પહેલાં {m} માં બીજા કોઈને એડમિન બનાવો", "पहले {m} में किसी और को एडमिन बनाएँ"],
   ["A platform admin can't delete their account here. Ask another platform admin to remove your platform admin rights first.", "પ્લેટફોર્મ એડમિન અહીં પોતાનું એકાઉન્ટ ડિલીટ કરી શકતા નથી. પહેલાં બીજા પ્લેટફોર્મ એડમિનને તમારા એડમિન અધિકાર દૂર કરવા કહો.", "प्लेटफ़ॉर्म एडमिन यहाँ अपना अकाउंट डिलीट नहीं कर सकते। पहले किसी दूसरे प्लेटफ़ॉर्म एडमिन से अपने एडमिन अधिकार हटाने को कहें।"],
+  ["There's no MandalHisab account for {e} yet. Create an account first.", "{e} માટે હજી MandalHisab એકાઉન્ટ નથી. પહેલાં એકાઉન્ટ બનાવો.", "{e} के लिए अभी MandalHisab अकाउंट नहीं है। पहले अकाउंट बनाएँ।"],
+  ["No MandalHisab account uses this {p} sign-in yet. Create an account first.", "આ {p} સાઇન-ઇન સાથે હજી કોઈ MandalHisab એકાઉન્ટ નથી. પહેલાં એકાઉન્ટ બનાવો.", "इस {p} साइन-इन के साथ अभी कोई MandalHisab अकाउंट नहीं है। पहले अकाउंट बनाएँ।"],
   ["Old hapta up to {m}", "{m} સુધીનો બાકી હપ્તો", "{m} तक का बकाया हफ़्ता"],
   ["{name} isn't on the monthly hapta — reload the page and try again", "{name} માસિક હપ્તામાં નથી — પેજ ફરી ખોલીને પ્રયત્ન કરો", "{name} मासिक हफ़्ते में नहीं हैं — पेज फिर से खोलकर कोशिश करें"],
   ["The old hisab hasn't been brought in yet", "જૂનો હિસાબ હજુ લાવ્યા નથી", "पुराना हिसाब अभी लाया नहीं गया"],

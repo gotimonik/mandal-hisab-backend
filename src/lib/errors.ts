@@ -8,6 +8,7 @@ export type ErrorCode =
   | "RATE_LIMITED"
   | "ORG_INACTIVE"
   | "EMAIL_NOT_VERIFIED"
+  | "NO_ACCOUNT"
   | "INTERNAL";
 
 const STATUS: Record<ErrorCode, number> = {
@@ -20,6 +21,8 @@ const STATUS: Record<ErrorCode, number> = {
   RATE_LIMITED: 429,
   ORG_INACTIVE: 423,
   EMAIL_NOT_VERIFIED: 403,
+  /** signing in (not up) with Google / Apple, and nobody has an account for it yet */
+  NO_ACCOUNT: 404,
   INTERNAL: 500,
 };
 

@@ -232,6 +232,8 @@ export const OAuthSchema = z.object({
    * (true = /login, kept for older pages).
    */
   web: z.union([z.boolean(), z.enum(["/login", "/register"])]).optional(),
+  /** "signin" (the sign-in page) never creates an account; "signup" / absent may */
+  intent: z.enum(["signin", "signup"]).optional(),
 });
 
 /** A nonce for one Google / Apple sign-in (10 minutes). */
@@ -270,9 +272,16 @@ export async function oauthLogin(input: z.infer<typeof OAuthSchema>, meta: { ip:
   const now = new Date();
 
   let user = await c.users.findOne({ [key]: sub });
+  const noAccount = (who: string | null) =>
+    new AppError("NO_ACCOUNT", who ? `There's no MandalHisab account for ${who} yet. Create an account first.` : `No MandalHisab account uses this ${label} sign-in yet. Create an account first.`);
   if (!user) {
-    if (!emailAddr || !verified) throw badRequest(`${label} didn't share a verified email address. Sign up with your email instead.`);
+    if (!emailAddr || !verified) {
+      if (input.intent === "signin") throw noAccount(null);
+      throw badRequest(`${label} didn't share a verified email address. Sign up with your email instead.`);
+    }
     user = await c.users.findOne({ email: emailAddr });
+    // the sign-in page only signs in: no account is made there
+    if (!user && input.intent === "signin") throw noAccount(emailAddr);
     if (user) {
       // the same person: the provider has verified they own this email
       if (user.oauth?.[input.provider] && user.oauth[input.provider] !== sub) throw conflict(`This email is already linked to another ${label} account`);

@@ -55,6 +55,23 @@ describe("sign in with Google / Apple", () => {
     expect(again.user.id).toBe(r.user.id);
   });
 
+  it("the sign-in page only signs in: no account is made there", async () => {
+    const n = await nonce();
+    const r = await signIn({ provider: "google", intent: "signin", nonce: n, idToken: google({ sub: "g-new-1", email: "nobody.yet@example.com", nonce: n }) });
+    expect(r.status).toBe(404);
+    expect(r.error?.code).toBe("NO_ACCOUNT");
+    expect(r.error?.message).toMatch(/nobody.yet@example.com/);
+    // an existing account (by email) still signs in from there
+    const u = await registerAndLogin("Has Account");
+    const n2 = await nonce();
+    const ok2 = await ok(signIn({ provider: "google", intent: "signin", nonce: n2, idToken: google({ sub: "g-new-2", email: u.email, nonce: n2 }) }));
+    expect(ok2.user.id).toBe(u.userId);
+    // and the sign-up page makes the account
+    const n3 = await nonce();
+    const made = await ok(signIn({ provider: "google", intent: "signup", nonce: n3, idToken: google({ sub: "g-new-1", email: "nobody.yet@example.com", nonce: n3 }) }));
+    expect(made.user.email).toBe("nobody.yet@example.com");
+  });
+
   it("links to an existing email account (and keeps its password)", async () => {
     const u = await registerAndLogin("Bharat Shah");
     const n = await nonce();
