@@ -28,6 +28,8 @@ export interface UserDoc extends Timestamps {
   passwordHash: string;
   /** Sign in with Google / Apple: the provider's id for this person ("sub"), once they have used it. */
   oauth?: { google?: string; apple?: string };
+  /** Apple's refresh token from the last Sign in with Apple, revoked when the account is deleted */
+  appleAuth?: { refreshToken: string; clientId: string } | null;
   emailVerifiedAt?: Date | null;
   /** Set on accounts created after email verification became required: no sign-in until verified. Older accounts lack it. */
   mustVerifyEmail?: boolean;

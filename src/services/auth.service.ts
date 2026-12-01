@@ -14,6 +14,7 @@ import { renderEmail } from "./email-templates";
 import { email, phone } from "@/validators/common";
 import { unregisterAllDevices, unregisterSessionDevices } from "./push.service";
 import { issueNonce, nonceValid, verifyIdToken, type IdProvider } from "@/lib/id-token";
+import { appleRefreshToken } from "@/lib/apple";
 
 export const passwordSchema = z
   .string()
@@ -224,6 +225,10 @@ export const OAuthSchema = z.object({
   nonce: z.string().min(10).max(200),
   /** Apple sends the person's name to the app once, on their first sign-in — not in the token */
   name: z.string().trim().max(100).optional(),
+  /** Apple's one-time authorization code: swapped for a refresh token, revoked if the account is deleted */
+  code: z.string().min(10).max(2000).optional(),
+  /** signed in on the website (Apple wants the website's return URL when swapping its code) */
+  web: z.boolean().optional(),
 });
 
 /** A nonce for one Google / Apple sign-in (10 minutes). */
@@ -307,6 +312,12 @@ export async function oauthLogin(input: z.infer<typeof OAuthSchema>, meta: { ip:
     }
   }
   if (user.status !== "active") throw new AppError("FORBIDDEN", "This account has been deactivated");
+  // Apple: keep a refresh token, so deleting the account can revoke the Apple sign-in
+  if (input.provider === "apple" && input.code) {
+    const clientId = Array.isArray(claims.aud) ? String(claims.aud[0]) : String(claims.aud);
+    const refreshToken = await appleRefreshToken(input.code, clientId, input.web ? `${env().FRONTEND_URL}/login` : undefined);
+    if (refreshToken) await c.users.updateOne({ _id: user._id }, { $set: { appleAuth: { refreshToken, clientId } } });
+  }
   return startSession(user, meta);
 }
 

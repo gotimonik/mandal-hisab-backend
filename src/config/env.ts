@@ -41,6 +41,13 @@ const EnvSchema = z.object({
    * ID (the website), comma-separated. Unset = no Apple sign-in.
    */
   APPLE_CLIENT_IDS: z.string().optional(),
+  /**
+   * The Sign in with Apple key (Apple Developer → Keys): team ID, key ID and the .p8 file's text.
+   * Used to revoke the person's Apple sign-in when they delete their account. Unset = no revoke.
+   */
+  APPLE_TEAM_ID: z.string().optional(),
+  APPLE_KEY_ID: z.string().optional(),
+  APPLE_PRIVATE_KEY: z.string().optional(),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024),
   /**
    * Personal Hisab bill scanning: an Anthropic API key, used to read the total, date and shop off

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import * as accountDelete from "@/services/account-delete.service";
 import type { Router } from "@/lib/http";
 import * as authService from "@/services/auth.service";
 import * as orgService from "@/services/organization.service";
@@ -20,6 +21,9 @@ export function registerAuthRoutes(r: Router) {
   r.post("/auth/oauth/nonce", async () => authService.oauthNonce());
   r.post("/auth/oauth", async (req) => authService.oauthLogin(await req.body(authService.OAuthSchema), { ip: req.ip, userAgent: req.userAgent }));
   r.post("/auth/logout", async (req) => authService.logout(await req.auth()));
+  /** Delete my account: what it would do, then do it (typed DELETE). */
+  r.get("/auth/delete-account", async (req) => accountDelete.deletePreview(await req.auth()));
+  r.post("/auth/delete-account", async (req) => accountDelete.deleteAccount(await req.auth(), await req.body(accountDelete.DeleteAccountSchema), req.ip));
   r.post("/auth/logout-all", async (req) => authService.logoutAll(await req.auth()));
   r.get("/auth/me", async (req) => authService.me(await req.auth()));
   /* phone push notifications (iOS / Android app) */

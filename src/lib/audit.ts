@@ -33,7 +33,7 @@ export async function audit(input: AuditInput, session?: ClientSession): Promise
   await c.auditLogs.insertOne(doc, { session });
 }
 
-const SECRET_KEYS = new Set(["passwordHash", "password", "tokenHash", "token"]);
+const SECRET_KEYS = new Set(["passwordHash", "password", "tokenHash", "token", "appleAuth", "refreshToken"]);
 
 function sanitize(v: unknown): unknown {
   if (v === undefined || v === null) return v;
