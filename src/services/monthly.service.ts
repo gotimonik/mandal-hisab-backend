@@ -253,7 +253,8 @@ export async function monthView(ctx: OrgContext, q: z.infer<typeof MonthQuery>) 
   const m = q.month ?? monthOf(today);
   const from = firstOfMonth(m);
   const to = lastOfMonth(m);
-  // round 1: schemes (incl. the primary one) and the month's hapta cash, in parallel
+  // round 1: schemes (incl. the primary one), the month's hapta cash, and upad interest dues brought
+  // up to date (for the earlier dues below), in parallel
   const [schemes, [cash]] = await Promise.all([
     c.haptaSchemes.find({ organizationId: ctx.orgId }, { projection: { name: 1, graceDays: 1, isPrimary: 1, status: 1, startDate: 1 } }).toArray(),
     // Cash actually received during the month for hapta (by payment date, net of reversals).
@@ -264,13 +265,44 @@ export async function monthView(ctx: OrgContext, q: z.infer<typeof MonthQuery>) 
         { $group: { _id: null, v: { $sum: { $subtract: ["$debitPaise", "$creditPaise"] } } } },
       ])
       .toArray(),
+    import("./fund-loan.service").then((f) => f.refreshFundLoanDues(ctx.org)),
   ]);
   const primary = schemes.find((x) => x.isPrimary) ?? null;
   const schemeId = q.schemeId && ObjectId.isValid(q.schemeId) ? new ObjectId(q.schemeId) : primary?._id ?? null;
   const filter: Record<string, unknown> = { organizationId: ctx.orgId, dueDate: { $gte: from, $lte: to }, state: { $ne: "cancelled" } };
   if (schemeId) filter.schemeId = schemeId;
-  // round 2: the month's installments
-  const insts = await c.installments.find(filter, { projection: { history: 0 } }).toArray();
+  // round 2: the month's installments, and what is still unpaid from the months before it
+  // (hapta of the same scheme, upad interest of any upad) — so the screen shows old dues too
+  const [insts, earlierInsts, earlierInterest] = await Promise.all([
+    c.installments.find(filter, { projection: { history: 0 } }).toArray(),
+    c.installments
+      .find(
+        {
+          organizationId: ctx.orgId,
+          state: "active",
+          dueDate: { $lt: from },
+          ...(schemeId ? { schemeId } : {}),
+          $expr: { $lt: [{ $add: ["$paidPaise", "$penaltyPaidPaise"] }, { $add: ["$amountPaise", "$penaltyPaise"] }] },
+        },
+        { projection: { memberId: 1, dueDate: 1, amountPaise: 1, penaltyPaise: 1, paidPaise: 1, penaltyPaidPaise: 1 } },
+      )
+      .toArray(),
+    c.fundLoanDues
+      .aggregate<{ _id: ObjectId; due: number; months: string[] }>([
+        { $match: { organizationId: ctx.orgId, period: { $lt: m }, $expr: { $lt: ["$paidPaise", "$interestPaise"] } } },
+        { $group: { _id: "$memberId", due: { $sum: { $subtract: ["$interestPaise", "$paidPaise"] } }, months: { $addToSet: "$period" } } },
+      ])
+      .toArray(),
+  ]);
+  const earlierHapta = new Map<string, { paise: number; months: Set<string> }>();
+  for (const i of earlierInsts) {
+    const k = i.memberId.toHexString();
+    const e = earlierHapta.get(k) ?? { paise: 0, months: new Set<string>() };
+    e.paise += i.amountPaise + i.penaltyPaise - i.paidPaise - i.penaltyPaidPaise;
+    e.months.add(monthOf(i.dueDate));
+    earlierHapta.set(k, e);
+  }
+  const earlierInt = new Map(earlierInterest.map((x) => [x._id.toHexString(), x]));
   const sm = new Map(schemes.map((s) => [s._id.toHexString(), s]));
   // round 3: members, payments and not-enrolled members, in parallel
   const [members, payments, notEnrolled] = await Promise.all([
@@ -314,6 +346,13 @@ export async function monthView(ctx: OrgContext, q: z.infer<typeof MonthQuery>) 
         lastPaymentDate: last?.date ?? null,
         recordedBy: [...new Set(ps.map((p) => um.get(p.recordedBy.toHexString())).filter(Boolean))],
         payments: ps.map((p) => ({ _id: p._id, date: p.date, receiptId: p.receiptId, amountPaise: p.allocations.filter((a) => a.installmentId.equals(i._id)).reduce((s, a) => s + a.amountPaise + a.penaltyPaise, 0) })),
+        /** still unpaid from the months before this one: hapta (and which months) and upad interest */
+        earlier: {
+          haptaPaise: earlierHapta.get(i.memberId.toHexString())?.paise ?? 0,
+          haptaMonths: [...(earlierHapta.get(i.memberId.toHexString())?.months ?? [])].sort(),
+          interestPaise: earlierInt.get(i.memberId.toHexString())?.due ?? 0,
+          interestMonths: [...(earlierInt.get(i.memberId.toHexString())?.months ?? [])].sort(),
+        },
       };
     })
     // the Mandal's own order of members (by name when it has none)
@@ -342,6 +381,10 @@ export async function monthView(ctx: OrgContext, q: z.infer<typeof MonthQuery>) 
       overdue: count("overdue"),
       waived: count("waived"),
       cashReceivedInMonthPaise: cash?.v ?? 0,
+      /** still unpaid from the months before this one, for everyone (members without a row this month too) */
+      earlierHaptaPaise: [...earlierHapta.values()].reduce((t, e) => t + e.paise, 0),
+      earlierInterestPaise: earlierInterest.reduce((t, e) => t + e.due, 0),
+      earlierMembers: new Set([...earlierHapta.keys(), ...earlierInterest.map((x) => x._id.toHexString())]).size,
     },
   };
 }
