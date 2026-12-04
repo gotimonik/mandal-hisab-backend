@@ -303,6 +303,8 @@ export interface MemberDoc extends Timestamps {
    * shared among members until used. See upad-interest.service.
    */
   upadAdvancePaise?: number;
+  /** the member's private read-only hisab link (member-link.service): which version is live, and whether it's on */
+  shareLink?: { version: number; active: boolean };
 }
 
 export interface MemberJoining {

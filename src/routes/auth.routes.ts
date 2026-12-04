@@ -8,11 +8,14 @@ import { listNotifications, markRead } from "@/services/notification.service";
 import { email, pagination } from "@/validators/common";
 import { parseObjectId } from "@/lib/auth";
 import { publicStats } from "@/services/public-stats.service";
+import { publicMemberHisab } from "@/services/member-link.service";
 
 export function registerAuthRoutes(r: Router) {
   r.get("/health", async () => ({ ok: true, time: new Date().toISOString() }));
   // Public website: platform-wide totals only (no sign-in)
   r.get("/public/stats", async () => publicStats());
+  /** a member's own hisab behind the private link the admin sent (no sign-in) */
+  r.get("/public/member-hisab/:token", async (req) => publicMemberHisab(req.params.token));
 
   r.post("/auth/register", async (req) => authService.register(await req.body(authService.RegisterSchema), req.ip));
   r.post("/auth/login", async (req) =>
