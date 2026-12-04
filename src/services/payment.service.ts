@@ -1,4 +1,5 @@
 import { formatMoney } from "@/lib/currency";
+import { assertMonthOpen } from "@/lib/month-lock";
 import { ObjectId, type ClientSession } from "mongodb";
 import { z } from "zod";
 import { cols } from "@/lib/collections";
@@ -153,6 +154,7 @@ async function findByKey(orgId: ObjectId, key: string) {
 
 export async function recordPayment(ctx: OrgContext, input: z.infer<typeof RecordPaymentSchema>) {
   assertMethod(ctx.org, input.method);
+  assertMonthOpen(ctx.org, input.date);
   const existing = await findByKey(ctx.orgId, input.idempotencyKey);
   if (existing) return { payment: existing, duplicate: true };
   input = { ...input, reference: await staffUpiReference(ctx.orgId, input.method, input.reference) };

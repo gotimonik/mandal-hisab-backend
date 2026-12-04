@@ -1,4 +1,5 @@
 import { ObjectId, type ClientSession } from "mongodb";
+import { assertMonthOpen } from "@/lib/month-lock";
 import { cols } from "@/lib/collections";
 import { assertPaise } from "@/lib/money";
 import { financialYear } from "@/lib/dates";
@@ -162,6 +163,7 @@ export async function fyNumber(
 
 /** Post a balanced journal entry. Must be called inside a MongoDB transaction. */
 export async function postTransaction(input: PostInput, session: ClientSession): Promise<FinancialTransactionDoc> {
+  assertMonthOpen(input.org, input.date);
   const amount = validateLines(input.lines);
   const c = await cols();
   const now = new Date();
@@ -219,6 +221,8 @@ export async function reverseTransaction(
   const original = await c.financialTransactions.findOne({ _id: transactionId, organizationId: org._id }, { session });
   if (!original) throw notFound("Transaction");
   if (original.type === "reversal") throw badRequest("A reversal cannot itself be reversed");
+  // reversing money of a closed month would change that month's hisab
+  assertMonthOpen(org, original.date);
   const lines = await c.ledgerEntries.find({ transactionId, organizationId: org._id }, { session }).toArray();
   const reversalId = new ObjectId();
   const claimed = await c.financialTransactions.updateOne(

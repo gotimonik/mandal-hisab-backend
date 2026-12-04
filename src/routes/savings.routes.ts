@@ -5,6 +5,7 @@ import { membersSheet, myShare } from "@/services/members-sheet.service";
 import { collectDay, collectionSheet, CollectionSheetQuery } from "@/services/collection-sheet.service";
 import { memberLink, revokeMemberLink } from "@/services/member-link.service";
 import { voiceMatch, VoiceMatchQuery } from "@/services/voice-match.service";
+import * as monthClose from "@/services/month-close.service";
 import { z } from "zod";
 import { csvResponse, type Router } from "@/lib/http";
 import { parseObjectId, type OrgContext } from "@/lib/auth";
@@ -67,6 +68,10 @@ export function registerSavingsRoutes(r: Router) {
   /** a member's private read-only hisab link, to send on WhatsApp (?fresh=1: a new link, the old one stops working) */
   r.post("/orgs/:orgId/members/:id/link", async (req) => memberLink(await req.org("members.manage", W), parseObjectId(req.params.id, "Member"), req.query.get("fresh") === "1"));
   r.delete("/orgs/:orgId/members/:id/link", async (req) => revokeMemberLink(await req.org("members.manage", W), parseObjectId(req.params.id, "Member")));
+  /** month-end close: checklist, close (locks the month and every month before), reopen */
+  r.get("/orgs/:orgId/month-close", async (req) => monthClose.monthCloseStatus(await req.org("payments.view"), req.queryAs(monthClose.MonthQuery)));
+  r.post("/orgs/:orgId/month-close", async (req) => monthClose.closeMonth(await req.org("org.settings.manage", W), await req.body(monthClose.CloseSchema)));
+  r.post("/orgs/:orgId/month-close/reopen", async (req) => monthClose.reopenMonth(await req.org("org.settings.manage", W), await req.body(monthClose.ReopenSchema)));
   /** voice entry: which members the spoken words name */
   r.get("/orgs/:orgId/members-voice-match", async (req) => voiceMatch(await req.org("payments.record"), req.queryAs(VoiceMatchQuery).q));
   /** collection day: what has come in today, by cash / UPI */

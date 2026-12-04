@@ -109,6 +109,8 @@ export interface ExpenseCategory {
 }
 
 export interface OrganizationSettings {
+  /** Month-end close: the last day of the latest closed month. Nothing dated on or before it can be recorded, changed or reversed until an admin reopens it. */
+  closedThrough?: Date | null;
   financialYearStartMonth: number; // 1-12 (India: 4 = April)
   /** ISO 4217 code (2-decimal currencies only, see lib/currency.ts). Default INR. */
   currency: string;

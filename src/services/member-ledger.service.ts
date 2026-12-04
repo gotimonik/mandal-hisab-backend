@@ -1,4 +1,5 @@
 import { formatMoney } from "@/lib/currency";
+import { assertMonthOpen } from "@/lib/month-lock";
 import { ObjectId, type ClientSession } from "mongodb";
 import { z } from "zod";
 import { cols } from "@/lib/collections";
@@ -25,7 +26,7 @@ import { ADJUSTMENT_EQUITY, MEMBER_FUNDS, OPENING_EQUITY, postTransaction } from
  */
 
 export interface MemberEntryInput {
-  org: Pick<OrganizationDoc, "_id"> & { settings?: { currency?: string } };
+  org: Pick<OrganizationDoc, "_id"> & { settings?: { currency?: string; closedThrough?: Date | null } };
   memberId: ObjectId;
   date: Date;
   kind: MemberEntryKind;
@@ -49,6 +50,7 @@ export async function postMemberEntry(input: MemberEntryInput, session: ClientSe
   if (!Number.isSafeInteger(credit) || !Number.isSafeInteger(debit) || credit < 0 || debit < 0 || (credit > 0) === (debit > 0)) {
     throw new Error("A member entry must be exactly one positive credit or debit");
   }
+  assertMonthOpen(input.org, input.date);
   const c = await cols();
   const delta = credit - debit;
   const filter: Record<string, unknown> = { _id: input.memberId, organizationId: input.org._id };
