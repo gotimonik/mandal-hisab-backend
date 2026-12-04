@@ -62,7 +62,7 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
   const c = await cols();
   const [members, insts, loans, dues] = await Promise.all([
     c.members
-      .find({ organizationId: ctx.orgId, status: "active" }, { projection: { name: 1, membershipNumber: 1, haptaShares: 1, upadAdvancePaise: 1, position: 1 } })
+      .find({ organizationId: ctx.orgId, status: "active" }, { projection: { name: 1, membershipNumber: 1, phone: 1, haptaShares: 1, upadAdvancePaise: 1, position: 1 } })
       .sort({ position: 1, name: 1, _id: 1 })
       .toArray(),
     c.installments
@@ -140,6 +140,7 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
       memberId: m._id,
       membershipNumber: m.membershipNumber,
       name: m.name,
+      phone: m.phone ?? null,
       shares: m.haptaShares ?? 1,
       haptaPaise: a.hapta,
       interestPaise: a.interest,
@@ -171,5 +172,28 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
     toCollectCount: rows.filter((r) => r.totalPaise > 0).length,
     rows,
     totals,
+  };
+}
+
+/**
+ * Collection day: what has come in today (by the receipts dated today), in total and by cash /
+ * UPI, and the latest receipts — the summary at the end of the meeting.
+ */
+export async function collectDay(ctx: OrgContext) {
+  const c = await cols();
+  const today = todayIn(ctx.org.settings.timezone);
+  const receipts = await c.receipts
+    .find({ organizationId: ctx.orgId, date: today, status: { $ne: "cancelled" }, sourceType: { $ne: "withdrawal" } }, { projection: { receiptNumber: 1, payerName: 1, memberId: 1, amountPaise: 1, method: 1, issuedAt: 1 } })
+    .sort({ issuedAt: -1 })
+    .toArray();
+  const byMethod = new Map<string, number>();
+  for (const r of receipts) byMethod.set(r.method, (byMethod.get(r.method) ?? 0) + r.amountPaise);
+  return {
+    date: today,
+    totalPaise: receipts.reduce((s, r) => s + r.amountPaise, 0),
+    count: receipts.length,
+    members: new Set(receipts.map((r) => r.memberId?.toHexString()).filter(Boolean)).size,
+    byMethod: [...byMethod.entries()].map(([method, amountPaise]) => ({ method, amountPaise })),
+    receipts: receipts.slice(0, 50).map((r) => ({ _id: r._id, receiptNumber: r.receiptNumber, payerName: r.payerName, memberId: r.memberId ?? null, amountPaise: r.amountPaise, method: r.method })),
   };
 }

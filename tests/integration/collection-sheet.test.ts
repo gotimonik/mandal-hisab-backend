@@ -108,3 +108,25 @@ describe("collection sheet with upad in fixed installments", () => {
     expect(after.rows[0]).toMatchObject({ installmentPaise: 100_000, installmentEarlierPaise: 100_000, interestPaise: 9_000, interestEarlierPaise: 10_000, totalPaise: 219_000 });
   });
 });
+
+describe("collection day", () => {
+  it("adds up what came in today, by cash and UPI", async () => {
+    const admin = await registerAndLogin("Day Admin");
+    const token = admin.token;
+    const org = await ok(api("POST", "/organizations", { token, body: { name: "Day Mandal", monthlyHaptaAmount: "500", haptaStartMonth: nowMonth(), creatorIsMember: false } }));
+    if (org.status === "pending") {
+      const pa = await registerAndLogin("Platform Admin");
+      await makePlatformAdmin(pa.userId);
+      await ok(api("PATCH", `/platform/organizations/${org.id}`, { token: pa.token, body: { action: "approve" } }));
+    }
+    const orgId = org.id;
+    const a = (await ok(api("POST", `/orgs/${orgId}/members`, { token, body: { name: "Asha Patel", joiningDate: `${nowMonth()}-01` } })))._id;
+    const b = (await ok(api("POST", `/orgs/${orgId}/members`, { token, body: { name: "Bharat Shah", joiningDate: `${nowMonth()}-01` } })))._id;
+    expect(await ok(api("GET", `/orgs/${orgId}/collect-day`, { token }))).toMatchObject({ totalPaise: 0, count: 0 });
+    await ok(api("POST", `/orgs/${orgId}/members/${a}/collect`, { token, body: { hapta: "500", date: today(), method: "cash", idempotencyKey: uniq("c") } }));
+    await ok(api("POST", `/orgs/${orgId}/members/${b}/collect`, { token, body: { hapta: "300", date: today(), method: "cash", idempotencyKey: uniq("c") } }));
+    const d = await ok(api("GET", `/orgs/${orgId}/collect-day`, { token }));
+    expect(d).toMatchObject({ totalPaise: 80_000, count: 2, members: 2, byMethod: [{ method: "cash", amountPaise: 80_000 }] });
+    expect(d.receipts.map((r: any) => r.payerName).sort()).toEqual(["Asha Patel", "Bharat Shah"]);
+  });
+});

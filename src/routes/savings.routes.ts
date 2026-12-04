@@ -2,8 +2,9 @@ import * as settlement from "@/services/settlement.service";
 import * as openingImport from "@/services/opening-import.service";
 import * as moneyReset from "@/services/money-reset.service";
 import { membersSheet, myShare } from "@/services/members-sheet.service";
-import { collectionSheet, CollectionSheetQuery } from "@/services/collection-sheet.service";
+import { collectDay, collectionSheet, CollectionSheetQuery } from "@/services/collection-sheet.service";
 import { memberLink, revokeMemberLink } from "@/services/member-link.service";
+import { voiceMatch, VoiceMatchQuery } from "@/services/voice-match.service";
 import { z } from "zod";
 import { csvResponse, type Router } from "@/lib/http";
 import { parseObjectId, type OrgContext } from "@/lib/auth";
@@ -66,6 +67,10 @@ export function registerSavingsRoutes(r: Router) {
   /** a member's private read-only hisab link, to send on WhatsApp (?fresh=1: a new link, the old one stops working) */
   r.post("/orgs/:orgId/members/:id/link", async (req) => memberLink(await req.org("members.manage", W), parseObjectId(req.params.id, "Member"), req.query.get("fresh") === "1"));
   r.delete("/orgs/:orgId/members/:id/link", async (req) => revokeMemberLink(await req.org("members.manage", W), parseObjectId(req.params.id, "Member")));
+  /** voice entry: which members the spoken words name */
+  r.get("/orgs/:orgId/members-voice-match", async (req) => voiceMatch(await req.org("payments.record"), req.queryAs(VoiceMatchQuery).q));
+  /** collection day: what has come in today, by cash / UPI */
+  r.get("/orgs/:orgId/collect-day", async (req) => collectDay(await req.org("payments.record")));
   /** collection sheet: what each member has to pay in an upcoming month (default next month) */
   r.get("/orgs/:orgId/collection-sheet", async (req) => collectionSheet(await req.org("members.view"), req.queryAs(CollectionSheetQuery)));
   /** the member's own line of the hisab sheet: their share of the Mandal today */
