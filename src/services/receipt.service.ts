@@ -63,7 +63,7 @@ export async function getReceipt(ctx: OrgContext, id: ObjectId, restrictMemberId
   if (!r) throw notFound("Receipt");
   if (restrictMemberId !== undefined && (!restrictMemberId || !r.memberId?.equals(restrictMemberId))) throw notFound("Receipt");
   const issuer = await c.users.findOne({ _id: r.issuedBy }, { projection: { name: 1 } });
-  const member = r.memberId ? await c.members.findOne({ _id: r.memberId }, { projection: { name: 1, membershipNumber: 1 } }) : null;
+  const member = r.memberId ? await c.members.findOne({ _id: r.memberId }, { projection: { name: 1, membershipNumber: 1, phone: 1 } }) : null;
   return {
     receipt: r,
     issuedByName: issuer?.name ?? null,
