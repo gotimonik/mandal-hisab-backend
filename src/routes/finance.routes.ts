@@ -1,4 +1,5 @@
 import { runPersonalReminders } from "@/services/personal-reminders.service";
+import { yearStatement, YearQuery } from "@/services/year-statement.service";
 import { cleanupOrphanBills } from "@/services/personal-bills.service";
 import { z } from "zod";
 import { csvResponse, type Router } from "@/lib/http";
@@ -70,6 +71,13 @@ export function registerFinanceRoutes(r: Router) {
       return csvResponse(`statement-${data.member.membershipNumber}.csv`, toCsv(t.headers, t.rows));
     }
     return data;
+  });
+  /** a member's yearly statement (financial year ?fy=2026 → Apr 2026 – Mar 2027 for an April FY) */
+  r.get("/orgs/:orgId/members/:id/year-statement", async (req) => yearStatement(await req.org("members.view"), parseObjectId(req.params.id, "Member"), req.queryAs(YearQuery).fy));
+  r.get("/orgs/:orgId/me/year-statement", async (req) => {
+    const ctx = await req.org("self.view");
+    if (!ctx.membership.memberId) throw forbidden("Your login is not linked to a member record");
+    return yearStatement(ctx, ctx.membership.memberId, req.queryAs(YearQuery).fy);
   });
   r.get("/orgs/:orgId/me/statement", async (req) => {
     const ctx = await req.org("self.view");
