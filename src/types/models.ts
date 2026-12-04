@@ -1061,6 +1061,14 @@ export interface MeetingDoc {
   status: "scheduled" | "cancelled";
   cancelReason?: string;
   cancelledAt?: Date;
+  /** what happened at the meeting (written after it) */
+  minutes?: string;
+  /** what was decided, one line each ("Kiran gets ₹50,000 upad from next month") */
+  decisions?: string[];
+  /** photos of the meeting / of the paper register, stored in Vercel Blob */
+  photos?: { url: string; uploadedAt: Date }[];
+  minutesBy?: Id;
+  minutesAt?: Date;
   createdBy: Id;
   idempotencyKey: string;
   createdAt: Date;

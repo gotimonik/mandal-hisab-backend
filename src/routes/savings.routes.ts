@@ -6,6 +6,7 @@ import { collectDay, collectionSheet, CollectionSheetQuery } from "@/services/co
 import { memberLink, revokeMemberLink } from "@/services/member-link.service";
 import { voiceMatch, VoiceMatchQuery } from "@/services/voice-match.service";
 import * as monthClose from "@/services/month-close.service";
+import { listChanges } from "@/services/changes.service";
 import { z } from "zod";
 import { csvResponse, type Router } from "@/lib/http";
 import { parseObjectId, type OrgContext } from "@/lib/auth";
@@ -25,6 +26,7 @@ import * as mp from "@/services/member-payments.service";
 import * as collect from "@/services/member-collect.service";
 import * as orgService from "@/services/organization.service";
 import * as meetings from "@/services/meeting.service";
+import { formFile, MEETING_PHOTO_MAX_BYTES, MEETING_PHOTO_TOO_BIG } from "@/services/upload.service";
 import { optText } from "@/validators/common";
 import { monthlyReport, toTable } from "@/services/report.service";
 
@@ -68,6 +70,8 @@ export function registerSavingsRoutes(r: Router) {
   /** a member's private read-only hisab link, to send on WhatsApp (?fresh=1: a new link, the old one stops working) */
   r.post("/orgs/:orgId/members/:id/link", async (req) => memberLink(await req.org("members.manage", W), parseObjectId(req.params.id, "Member"), req.query.get("fresh") === "1"));
   r.delete("/orgs/:orgId/members/:id/link", async (req) => revokeMemberLink(await req.org("members.manage", W), parseObjectId(req.params.id, "Member")));
+  /** corrections everyone in the Mandal can see (reversals, adjustments, waivers, reopened months) */
+  r.get("/orgs/:orgId/changes", async (req) => listChanges(await req.org("org.view")));
   /** month-end close: checklist, close (locks the month and every month before), reopen */
   r.get("/orgs/:orgId/month-close", async (req) => monthClose.monthCloseStatus(await req.org("payments.view"), req.queryAs(monthClose.MonthQuery)));
   r.post("/orgs/:orgId/month-close", async (req) => monthClose.closeMonth(await req.org("org.settings.manage", W), await req.body(monthClose.CloseSchema)));
@@ -201,6 +205,13 @@ export function registerSavingsRoutes(r: Router) {
   /* ---------------- meet-ups: every member sees them; the admin calls or cancels one (members are notified) */
   r.get("/orgs/:orgId/meetings", async (req) => meetings.listMeetings(await req.org("org.view")));
   r.post("/orgs/:orgId/meetings", async (req) => meetings.createMeeting(await req.org("org.settings.manage", W), await req.body(meetings.MeetingSchema)));
+  /* meeting minutes, decisions and photos */
+  r.patch("/orgs/:orgId/meetings/:id/minutes", async (req) => meetings.saveMinutes(await req.org("org.settings.manage", W), parseObjectId(req.params.id, "Meeting"), await req.body(meetings.MinutesSchema)));
+  r.post("/orgs/:orgId/meetings/:id/photos", async (req) => {
+    const ctx = await req.org("org.settings.manage", W);
+    return meetings.addMeetingPhoto(ctx, parseObjectId(req.params.id, "Meeting"), await formFile(req, MEETING_PHOTO_MAX_BYTES, MEETING_PHOTO_TOO_BIG));
+  });
+  r.delete("/orgs/:orgId/meetings/:id/photos", async (req) => meetings.removeMeetingPhoto(await req.org("org.settings.manage", W), parseObjectId(req.params.id, "Meeting"), req.query.get("url") ?? ""));
   r.post("/orgs/:orgId/meetings/:id/cancel", async (req) => {
     const b = await req.body(z.object({ reason: optText(500) }));
     return meetings.cancelMeeting(await req.org("org.settings.manage", W), parseObjectId(req.params.id, "Meeting"), b.reason);

@@ -169,3 +169,27 @@ export async function removeOrgLogo(ctx: OrgContext) {
   await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "organization.logo.remove", entityType: "organization", entityId: ctx.orgId, before: { logoUrl: ctx.org.logoUrl ?? null }, after: { logoUrl: null } });
   return { logoUrl: null };
 }
+
+/* ------------------------------------------------------------------ meeting photos */
+
+export const MEETING_PHOTO_MAX_BYTES = 3 * 1024 * 1024;
+export const MEETING_PHOTO_TOO_BIG = "A photo must be 3 MB or smaller";
+
+/** Store a photo of a meeting (or of the paper register) under the Mandal's own folder. */
+export async function storeMeetingPhoto(ctx: OrgContext, meetingId: ObjectId, file: File) {
+  const s = requireStorage();
+  const { bytes, ext } = await readChecked(file, {
+    max: MEETING_PHOTO_MAX_BYTES,
+    tooBig: MEETING_PHOTO_TOO_BIG,
+    types: ["image/png", "image/jpeg", "image/webp"],
+    wrongType: "The photo must be a JPEG, PNG or WEBP image",
+  });
+  return s.put(`orgs/${ctx.orgId.toHexString()}/meetings/${meetingId.toHexString()}/${randomBytes(16).toString("hex")}.${ext}`, bytes, file.type);
+}
+
+/** Delete a meeting photo we stored (never a URL from elsewhere). Best effort. */
+export async function deleteMeetingPhoto(ctx: OrgContext, url: string) {
+  const s = storage();
+  if (!s || !url.includes(`/orgs/${ctx.orgId.toHexString()}/meetings/`)) return;
+  await s.del(url).catch((e) => console.warn("Could not delete the meeting photo", url, e));
+}

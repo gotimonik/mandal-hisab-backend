@@ -124,3 +124,50 @@ export async function cancelMeeting(ctx: OrgContext, id: ObjectId, reasonText?: 
   );
   return { ok: true };
 }
+
+/* ------------------------------------------------------------------ minutes, decisions and photos */
+
+export const MinutesSchema = z.object({
+  minutes: optText(4000),
+  decisions: z.array(z.string().trim().min(1).max(300)).max(30).default([]),
+});
+
+const MAX_PHOTOS = 10;
+
+async function meetingOf(ctx: OrgContext, id: ObjectId) {
+  const c = await cols();
+  const m = await c.meetings.findOne({ _id: id, organizationId: ctx.orgId });
+  if (!m) throw notFound("Meeting");
+  return m;
+}
+
+/** Write (or rewrite) what happened at the meeting and what was decided. */
+export async function saveMinutes(ctx: OrgContext, id: ObjectId, input: z.infer<typeof MinutesSchema>) {
+  const m = await meetingOf(ctx, id);
+  if (m.status === "cancelled") throw badRequest("This meeting was cancelled");
+  const c = await cols();
+  const now = new Date();
+  await c.meetings.updateOne({ _id: id }, { $set: { minutes: input.minutes || undefined, decisions: input.decisions, minutesBy: ctx.user._id, minutesAt: now, updatedAt: now } });
+  await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "meeting.minutes", entityType: "meeting", entityId: id, before: { minutes: m.minutes ?? null, decisions: m.decisions ?? [] }, after: { minutes: input.minutes ?? null, decisions: input.decisions } });
+  return c.meetings.findOne({ _id: id });
+}
+
+export async function addMeetingPhoto(ctx: OrgContext, id: ObjectId, file: File) {
+  const m = await meetingOf(ctx, id);
+  if ((m.photos?.length ?? 0) >= MAX_PHOTOS) throw badRequest(`Up to ${MAX_PHOTOS} photos per meeting`);
+  const { storeMeetingPhoto } = await import("./upload.service");
+  const url = await storeMeetingPhoto(ctx, id, file);
+  const c = await cols();
+  await c.meetings.updateOne({ _id: id }, { $push: { photos: { url, uploadedAt: new Date() } }, $set: { updatedAt: new Date() } });
+  return c.meetings.findOne({ _id: id });
+}
+
+export async function removeMeetingPhoto(ctx: OrgContext, id: ObjectId, url: string) {
+  const m = await meetingOf(ctx, id);
+  if (!m.photos?.some((p) => p.url === url)) throw notFound("Photo");
+  const c = await cols();
+  await c.meetings.updateOne({ _id: id }, { $pull: { photos: { url } }, $set: { updatedAt: new Date() } });
+  const { deleteMeetingPhoto } = await import("./upload.service");
+  await deleteMeetingPhoto(ctx, url);
+  return c.meetings.findOne({ _id: id });
+}
