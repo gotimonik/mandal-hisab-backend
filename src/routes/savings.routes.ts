@@ -2,6 +2,7 @@ import * as settlement from "@/services/settlement.service";
 import * as openingImport from "@/services/opening-import.service";
 import * as moneyReset from "@/services/money-reset.service";
 import { membersSheet, myShare } from "@/services/members-sheet.service";
+import { collectionSheet, CollectionSheetQuery } from "@/services/collection-sheet.service";
 import { z } from "zod";
 import { csvResponse, type Router } from "@/lib/http";
 import { parseObjectId, type OrgContext } from "@/lib/auth";
@@ -61,6 +62,8 @@ export function registerSavingsRoutes(r: Router) {
 
   /* ---------------- hisab sheet: every member's savings, upad and dues, to share */
   r.get("/orgs/:orgId/members-sheet", async (req) => membersSheet(await req.org("members.view")));
+  /** collection sheet: what each member has to pay in an upcoming month (default next month) */
+  r.get("/orgs/:orgId/collection-sheet", async (req) => collectionSheet(await req.org("members.view"), req.queryAs(CollectionSheetQuery)));
   /** the member's own line of the hisab sheet: their share of the Mandal today */
   r.get("/orgs/:orgId/me/share", async (req) => {
     const ctx = await req.org("self.view");
