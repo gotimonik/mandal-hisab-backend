@@ -151,6 +151,8 @@ export interface OrganizationSettings {
   settlement?: SettlementState | null;
   /** Set once the paper hisab of an existing Mandal has been brought in (opening-import.service). */
   openingImport?: OpeningImportState | null;
+  /** A Mandal that was already running when it was created here: the date its paper registers were closed (the setup starts from it). */
+  runningSetup?: { closedOn: Date } | null;
 }
 
 /** What was brought in from the paper books, and when. */

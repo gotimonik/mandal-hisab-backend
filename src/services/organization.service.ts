@@ -17,7 +17,7 @@ import type {
   OrganizationMembershipDoc,
   OrgRole,
 } from "@/types/models";
-import { email, money, objectId, optText, phone, reason } from "@/validators/common";
+import { dateOnly, email, money, objectId, optText, phone, rateString, reason } from "@/validators/common";
 import { requireOrgAccess } from "@/lib/auth";
 import { todayIn } from "@/lib/dates";
 import { createMember } from "./member.service";
@@ -61,6 +61,10 @@ export const CreateOrgSchema = z.object({
   endMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM").optional(),
   /** Also add the creator as a contributing member */
   creatorIsMember: z.boolean().default(true),
+  /** Upad interest, % a month (the Mandal's default for new upads) */
+  upadRate: rateString.optional(),
+  /** Already running on paper: the date the registers were closed. Its setup (opening import) starts from this date. */
+  closedOn: dateOnly.optional(),
 });
 
 export const UpdateOrgSchema = z.object({
@@ -191,11 +195,16 @@ export async function createOrganization(auth: AuthContext, input: z.infer<typeo
   const settings = defaultSettings();
   settings.financialYearStartMonth = input.financialYearStartMonth;
   settings.currency = input.currency;
+  if (input.upadRate) settings.fundLoans = { ...settings.fundLoans, defaultMonthlyRate: input.upadRate };
+  if (input.closedOn) {
+    if (input.closedOn > todayIn(settings.timezone)) throw badRequest("The closing date can't be in the future", { closedOn: "The closing date can't be in the future" });
+    settings.runningSetup = { closedOn: input.closedOn };
+  }
   const status = policy === "open" || auth.user.isPlatformAdmin ? "active" : "pending";
   const base = slugify(input.name);
 
   for (let attempt = 0; attempt < 5; attempt++) {
-    const { financialYearStartMonth: _fy, currency: _cur, monthlyHaptaAmount: _a, haptaStartMonth: _m, haptaDueDay: _d, creatorIsMember: _c, endMonth: _end, ...profile } = input;
+    const { financialYearStartMonth: _fy, currency: _cur, monthlyHaptaAmount: _a, haptaStartMonth: _m, haptaDueDay: _d, creatorIsMember: _c, endMonth: _end, upadRate: _rate, closedOn: _closed, ...profile } = input;
     const org: OrganizationDoc = {
       _id: new ObjectId(),
       ...profile,

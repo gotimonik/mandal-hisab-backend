@@ -108,7 +108,8 @@ const digits = (s?: string | null) => (s ?? "").replace(/\D/g, "").slice(-10);
 async function blockers(ctx: OrgContext): Promise<string[]> {
   const c = await cols();
   const out: string[] = [];
-  if (ctx.org.status !== "active") out.push("The Mandal isn't active");
+  // a new Mandal waiting for approval can be set up and checked; only bringing it in waits
+  if (ctx.org.status !== "active" && ctx.org.status !== "pending") out.push("The Mandal isn't active");
   if (ctx.org.settings.openingImport) out.push("The old hisab has already been brought in");
   if (ctx.org.settings.settlement) out.push("The Mandal is being closed");
   const q = { organizationId: ctx.orgId };
@@ -136,6 +137,10 @@ export async function importStatus(ctx: OrgContext) {
   return {
     canImport: b.length === 0,
     blockers: b,
+    /** the Mandal is waiting for approval: the sheet can be filled in and checked, but brought in only once it is approved */
+    waitingApproval: ctx.org.status === "pending",
+    /** the closing date given when the (already running) Mandal was created */
+    closedOn: ctx.org.settings.runningSetup ? formatDateOnly(ctx.org.settings.runningSetup.closedOn) : null,
     done: ctx.org.settings.openingImport ?? null,
     today: formatDateOnly(todayIn(ctx.org.settings.timezone)),
     monthlyHapta: h && scheme ? { amountPaise: h.amountPaise, dueDay: h.dueDay, startMonth: monthOf(h.startDate) } : null,
@@ -246,6 +251,7 @@ export async function importOpening(ctx: OrgContext, input: OpeningImportInput) 
   const b = await blockers(ctx);
   if (b.length) throw conflict(b[0]);
   if (input.dryRun || errors.length) return { ...preview, imported: false };
+  if (ctx.org.status === "pending") throw conflict("The Mandal is waiting for approval. Your sheet is checked and saved on this device — bring it in as soon as the Mandal is approved.");
 
   /* ================================================================ write */
 

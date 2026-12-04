@@ -316,6 +316,7 @@ export const PHRASES: readonly (readonly [string, string, string])[] = [
   ["The old hisab has already been brought in", "જૂનો હિસાબ પહેલેથી લાવી દીધો છે", "पुराना हिसाब पहले ही लाया जा चुका है"],
   ["Money has already been recorded in this Mandal. The import is only for a fresh start — correct single members with an opening balance or adjustment instead.", "આ મંડળમાં પૈસા પહેલેથી નોંધાયા છે. આયાત ફક્ત નવી શરૂઆત માટે છે — તેના બદલે એક-એક સભ્યને શરૂઆતની બાકી કે સુધારાથી સુધારો.", "इस मंडल में पैसा पहले से दर्ज है। आयात सिर्फ़ नई शुरुआत के लिए है — इसकी जगह एक-एक सदस्य को शुरुआती बाक़ी या सुधार से ठीक करें।"],
   ["The closing date can't be in the future", "બંધ થયાની તારીખ ભવિષ્યની ન હોઈ શકે", "बंद होने की तारीख़ भविष्य की नहीं हो सकती"],
+  ["The Mandal is waiting for approval. Your sheet is checked and saved on this device — bring it in as soon as the Mandal is approved.", "મંડળ મંજૂરીની રાહ જુએ છે. તમારી શીટ તપાસાઈ ગઈ છે અને આ ઉપકરણમાં સાચવેલી છે — મંડળ મંજૂર થાય કે તરત ઉમેરી દો.", "मंडल मंज़ूरी का इंतज़ार कर रहा है। आपकी शीट जाँच ली गई है और इस डिवाइस में सहेजी है — मंडल मंज़ूर होते ही इसे जोड़ दें।"],
   ["This member isn't in the Mandal any more — reload the page", "આ સભ્ય હવે મંડળમાં નથી — પેજ ફરી ખોલો", "यह सदस्य अब मंडल में नहीं हैं — पेज फिर से खोलें"],
   ["{name} is in the list twice", "{name} યાદીમાં બે વાર છે", "{name} सूची में दो बार हैं"],
   ["{name} is not an active member", "{name} ચાલુ સભ્ય નથી", "{name} चालू सदस्य नहीं हैं"],
