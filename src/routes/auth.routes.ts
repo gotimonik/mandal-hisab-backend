@@ -2,6 +2,7 @@ import { z } from "zod";
 import * as accountDelete from "@/services/account-delete.service";
 import type { Router } from "@/lib/http";
 import * as authService from "@/services/auth.service";
+import * as crossMandal from "@/services/cross-mandal.service";
 import * as orgService from "@/services/organization.service";
 import * as pushService from "@/services/push.service";
 import { listNotifications, markRead } from "@/services/notification.service";
@@ -29,6 +30,10 @@ export function registerAuthRoutes(r: Router) {
   r.post("/auth/delete-account", async (req) => accountDelete.deleteAccount(await req.auth(), await req.body(accountDelete.DeleteAccountSchema), req.ip));
   r.post("/auth/logout-all", async (req) => authService.logoutAll(await req.auth()));
   r.get("/auth/me", async (req) => authService.me(await req.auth()));
+  /** my own hisab in every Mandal I belong to */
+  r.get("/me/mandals", async (req) => crossMandal.myMandals(await req.auth()));
+  /** every member of every Mandal where I may see members */
+  r.get("/me/all-members", async (req) => crossMandal.allMembers(await req.auth(), req.queryAs(crossMandal.AllMembersQuery)));
   /* phone push notifications (iOS / Android app) */
   r.post("/me/push-devices", async (req) => pushService.registerDevice(await req.auth(), await req.body(pushService.PushDeviceSchema)));
   r.delete("/me/push-devices", async (req) => {

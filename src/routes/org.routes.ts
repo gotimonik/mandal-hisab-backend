@@ -6,6 +6,7 @@ import { cols } from "@/lib/collections";
 import { notFound } from "@/lib/errors";
 import * as orgService from "@/services/organization.service";
 import * as memberService from "@/services/member.service";
+import * as crossMandal from "@/services/cross-mandal.service";
 import * as schemeService from "@/services/scheme.service";
 import * as paymentService from "@/services/payment.service";
 import * as receiptService from "@/services/receipt.service";
@@ -81,6 +82,10 @@ export function registerOrgRoutes(r: Router) {
     return { ...member, invitation };
   });
   r.post("/orgs/:orgId/members/order", async (req) => memberService.reorderMembers(await req.org("members.manage", W), await req.body(memberService.OrderSchema)));
+  /* copy members from another Mandal of mine */
+  r.get("/orgs/:orgId/members-copy/sources", async (req) => crossMandal.copySources(await req.org("members.manage")));
+  r.get("/orgs/:orgId/members-copy/from/:fromOrgId", async (req) => crossMandal.copyCandidates(await req.org("members.manage"), req.params.fromOrgId));
+  r.post("/orgs/:orgId/members-copy", async (req) => crossMandal.copyMembers(await req.org("members.manage", W), await req.body(crossMandal.CopySchema)));
   r.post("/orgs/:orgId/members/contacts", async (req) => memberService.updateContacts(await req.org("members.manage", W), await req.body(memberService.ContactsSchema)));
   r.post("/orgs/:orgId/members/rename", async (req) => memberService.renameMembers(await req.org("members.manage", W), await req.body(memberService.RenameSchema)));
   r.post("/orgs/:orgId/members/import", async (req) => {
