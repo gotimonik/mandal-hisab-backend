@@ -97,6 +97,61 @@ export async function renameMembers(ctx: OrgContext, input: z.infer<typeof Renam
   return { renamed: changes.length };
 }
 
+export const ContactsSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        memberId: z.string(),
+        /** "" clears it */
+        phone: z.string().trim().max(20).default(""),
+        email: z.string().trim().toLowerCase().max(200).default(""),
+      }),
+    )
+    .min(1, "Nothing to save")
+    .max(2000),
+});
+
+const PHONE = /^[+0-9 ()-]{7,20}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Save many members' phone numbers and emails at once (the "Contacts" page). Every row is checked
+ * first; if any number or email is not valid nothing is saved and the rows with a problem are
+ * returned, so the admin can fix them on the same page.
+ */
+export async function updateContacts(ctx: OrgContext, input: z.infer<typeof ContactsSchema>) {
+  const c = await cols();
+  const errors: { memberId: string; field: "phone" | "email"; message: string }[] = [];
+  for (const it of input.items) {
+    if (it.phone && !PHONE.test(it.phone)) errors.push({ memberId: it.memberId, field: "phone", message: "Enter a valid phone number" });
+    if (it.email && !EMAIL.test(it.email)) errors.push({ memberId: it.memberId, field: "email", message: "Enter a valid email" });
+    if (!ObjectId.isValid(it.memberId)) throw badRequest("Invalid member");
+  }
+  if (errors.length) return { saved: 0, errors };
+  const members = await c.members.find({ organizationId: ctx.orgId, _id: { $in: input.items.map((i) => new ObjectId(i.memberId)) } }).toArray();
+  const byId = new Map(members.map((m) => [m._id.toHexString(), m]));
+  const now = new Date();
+  let saved = 0;
+  for (const it of input.items) {
+    const m = byId.get(it.memberId);
+    if (!m) throw notFound("Member");
+    const phone = it.phone.replace(/\s+/g, " ") || undefined;
+    const email = it.email || undefined;
+    if ((m.phone ?? undefined) === phone && (m.email ?? undefined) === email) continue;
+    const next = { ...m, phone, email };
+    const unset: Record<string, ""> = {};
+    if (!phone) unset.phone = "";
+    if (!email) unset.email = "";
+    await c.members.updateOne(
+      { _id: m._id, organizationId: ctx.orgId },
+      { $set: { ...(phone ? { phone } : {}), ...(email ? { email } : {}), searchText: searchText(next), updatedAt: now }, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+    );
+    saved++;
+  }
+  if (saved) await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "member.contacts", entityType: "member", after: { updated: saved } });
+  return { saved, errors };
+}
+
 async function autoNumber(orgId: ObjectId) {
   const n = await nextNumber(orgId, "member");
   return `M${String(n).padStart(4, "0")}`;
@@ -202,7 +257,7 @@ export async function listMembers(ctx: OrgContext, q: Omit<z.infer<typeof Member
   if (q.status) filter.status = q.status;
   if (q.q) filter.searchText = { $regex: q.q.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") };
   if (q.due) filter._id = { $in: await membersWithDues(ctx) };
-  const [items, total] = await Promise.all([
+  const [items, total, missingPhone] = await Promise.all([
     c.members
       .find(filter, { projection: { searchText: 0 } })
       // the Mandal's own order when it has one (members without a place: by name)
@@ -211,6 +266,8 @@ export async function listMembers(ctx: OrgContext, q: Omit<z.infer<typeof Member
       .limit(q.pageSize)
       .toArray(),
     c.members.countDocuments(filter),
+    // members (not left) with no phone number: the Members page asks to add them
+    c.members.countDocuments({ organizationId: ctx.orgId, status: { $ne: "left" }, phone: { $not: /\d/ } }),
   ]);
   // Outstanding dues for the members on this page (one aggregation, not N queries).
   const today = todayIn(ctx.org.settings.timezone);
@@ -262,6 +319,7 @@ export async function listMembers(ctx: OrgContext, q: Omit<z.infer<typeof Member
       };
     }),
     total,
+    missingPhone,
     page: q.page,
     pageSize: q.pageSize,
   };
