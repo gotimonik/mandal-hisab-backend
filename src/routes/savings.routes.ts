@@ -50,6 +50,7 @@ export function registerSavingsRoutes(r: Router) {
   /* ---------------- monthly hapta */
   r.post("/orgs/:orgId/monthly-hapta", async (req) => monthly.setupMonthlyHapta(await req.org("org.settings.manage", { write: true, allowPending: true }), await req.body(monthly.SetupSchema)));
   r.post("/orgs/:orgId/monthly-hapta/start", async (req) => monthly.changeHaptaStart(await req.org("org.settings.manage", W), await req.body(monthly.ChangeStartSchema)));
+  r.post("/orgs/:orgId/monthly-hapta/due-day", async (req) => monthly.changeHaptaDueDay(await req.org("org.settings.manage", { write: true, allowPending: true }), await req.body(monthly.ChangeDueDaySchema)));
   r.patch("/orgs/:orgId/monthly-hapta", async (req) => monthly.changeMonthlyHapta(await req.org("org.settings.manage", { write: true, allowPending: true }), await req.body(monthly.ChangeAmountSchema)));
   r.get("/orgs/:orgId/monthly", async (req) => monthly.monthView(await req.org("installments.view"), req.queryAs(monthly.MonthQuery)));
   r.post("/orgs/:orgId/monthly/collect", async (req) => monthly.quickCollect(await req.org("payments.record", W), await req.body(monthly.QuickCollectSchema)));

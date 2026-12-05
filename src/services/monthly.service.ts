@@ -4,7 +4,7 @@ import { z } from "zod";
 import { cols } from "@/lib/collections";
 import { audit } from "@/lib/audit";
 import { AppError, badRequest, notFound } from "@/lib/errors";
-import { parseDateOnly, todayIn, utcAddDays, utcAddMonths } from "@/lib/dates";
+import { monthLabel, parseDateOnly, todayIn, utcAddDays, utcAddMonths } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
 import type { HaptaSchemeDoc } from "@/types/models";
 import { dateOnly, idempotencyKey, money, optText } from "@/validators/common";
@@ -166,6 +166,52 @@ export async function changeHaptaStart(ctx: OrgContext, input: z.infer<typeof Ch
   const r = await rebuildMonthlyHapta(ctx, { startMonth: input.startMonth, founders: input.founders, keepOpening: true });
   await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "monthly_hapta.start_changed", entityType: "scheme", entityId: s._id, before: { startMonth: before }, after: { startMonth: input.startMonth, founders: input.founders } });
   return r;
+}
+
+export const ChangeDueDaySchema = z.object({
+  /** the day of the month the hapta is due (1–28, so every month has it) */
+  dueDay: z.coerce.number().int().min(1, "Pick a day from 1 to 28").max(28, "Pick a day from 1 to 28"),
+  /** first month that gets the new day (default: this month); months before it keep their day */
+  fromMonth: month.optional(),
+});
+
+/**
+ * Change the day the monthly hapta is due. Every hapta entry from `fromMonth` on (and every one
+ * made later) moves to the new day. Left as they are: entries that have had a late fee charged
+ * (the fee was worked out from the old day), entries in a closed month, and hapta brought in
+ * from the paper hisab.
+ */
+export async function changeHaptaDueDay(ctx: OrgContext, input: z.infer<typeof ChangeDueDaySchema>) {
+  const s = await primaryScheme(ctx.orgId);
+  if (!s) throw badRequest("Set up the monthly hapta first");
+  const current = monthOf(todayIn(ctx.org.settings.timezone));
+  const from = input.fromMonth ?? current;
+  const start = monthOf(s.startDate);
+  const fromDate = firstOfMonth(from < start ? start : from);
+  const closed = ctx.org.settings.closedThrough;
+  if (closed && fromDate <= closed) throw badRequest(`${monthLabel(closed)} is closed. Pick a month after it.`);
+  const before = s.dueDay ?? ctx.org.settings.monthlyHapta?.dueDay ?? null;
+  const c = await cols();
+  const insts = await c.installments
+    .find({ organizationId: ctx.orgId, schemeId: s._id, dueDate: { $gte: fromDate }, penaltyPaise: 0, amountSource: { $ne: "opening" } }, { projection: { dueDate: 1 } })
+    .toArray();
+  const day = String(input.dueDay).padStart(2, "0");
+  const now = new Date();
+  const ops = insts
+    .map((i) => ({ i, to: parseDateOnly(`${monthOf(i.dueDate)}-${day}`) }))
+    .filter(({ i, to }) => i.dueDate.getTime() !== to.getTime())
+    .map(({ i, to }) => ({
+      updateOne: {
+        filter: { _id: i._id, organizationId: ctx.orgId, penaltyPaise: 0 },
+        update: { $set: { dueDate: to, updatedAt: now }, $push: { history: { at: now, by: ctx.user._id, action: "due_date_changed", from: i.dueDate, to } } },
+      },
+    }));
+  if (ops.length) await c.installments.bulkWrite(ops, { ordered: false });
+  await c.haptaSchemes.updateOne({ _id: s._id }, { $set: { dueDay: input.dueDay, updatedAt: now } });
+  await c.organizations.updateOne({ _id: ctx.orgId }, { $set: { "settings.monthlyHapta.dueDay": input.dueDay, updatedAt: now } });
+  if (ctx.org.settings.monthlyHapta) ctx.org.settings.monthlyHapta.dueDay = input.dueDay;
+  await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "monthly_hapta.due_day_changed", entityType: "scheme", entityId: s._id, before: { dueDay: before }, after: { dueDay: input.dueDay, fromMonth: monthOf(fromDate), entriesMoved: ops.length } });
+  return { dueDay: input.dueDay, fromMonth: monthOf(fromDate), entriesMoved: ops.length };
 }
 
 /** Change the monthly amount for future months. Paid / partly paid installments never change. */

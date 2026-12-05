@@ -301,6 +301,8 @@ export const PHRASES: readonly (readonly [string, string, string])[] = [
   ["{amt} per member every month (from {m})", "દર મહિને દરેક સભ્ય દીઠ {amt} ({m}થી)", "हर महीने हर सदस्य से {amt} ({m} से)"],
   ["Set up the monthly hapta first", "પહેલાં માસિક હપ્તો સેટ કરો", "पहले मासिक हफ़्ता सेट करें"],
   ["The Mandal ends before that month — change the end month first", "મંડળ એ મહિના પહેલાં પૂરું થાય છે — પહેલાં છેલ્લો મહિનો બદલો", "मंडल उस महीने से पहले ख़त्म होता है — पहले आख़िरी महीना बदलें"],
+  ["Pick a day from 1 to 28", "1 થી 28 માંથી કોઈ દિવસ પસંદ કરો", "1 से 28 में से कोई दिन चुनें"],
+  ["{*m} is closed. Pick a month after it.", "{m} બંધ છે. એના પછીનો મહિનો પસંદ કરો.", "{m} बंद है। उसके बाद का महीना चुनें।"],
   ["Hapta has already been collected, so the start month can't move. If those entries were a mistake, reset the money first (Settings → Start the hisab afresh).", "હપ્તો જમા થઈ ગયો છે, તેથી શરૂઆતનો મહિનો બદલી શકાય નહીં. જો તે એન્ટ્રીઓ ભૂલથી હતી, તો પહેલાં પૈસા રીસેટ કરો (સેટિંગ્સ → હિસાબ ફરીથી શરૂ કરો).", "हफ़्ता जमा हो चुका है, इसलिए शुरुआती महीना नहीं बदल सकता। अगर वे एंट्रियाँ ग़लती से थीं, तो पहले पैसा रीसेट करें (सेटिंग्स → हिसाब फिर से शुरू करें)।"],
   ["The new amount can only apply from the current month onwards", "નવી રકમ ફક્ત આ મહિનાથી આગળ લાગુ થઈ શકે", "नई रकम सिर्फ़ इस महीने से आगे लागू हो सकती है"],
   ["Monthly hapta changed to {amt}", "માસિક હપ્તો બદલીને {amt} કર્યો", "मासिक हफ़्ता बदलकर {amt} किया"],
