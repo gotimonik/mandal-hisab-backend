@@ -1,3 +1,4 @@
+import { ObjectId } from "mongodb";
 import { z } from "zod";
 import type { OrgContext } from "@/lib/auth";
 import { cols } from "@/lib/collections";
@@ -27,7 +28,12 @@ import { installmentStatus } from "./upad-installments";
  * Upads given or members added after today aren't in it.
  */
 
-export const CollectionSheetQuery = z.object({ month: month.optional() });
+export const CollectionSheetQuery = z.object({
+  /** YYYY-MM, or "current" for this month in the Mandal's own time zone */
+  month: z.union([month, z.literal("current")]).optional(),
+  /** just this member (the WhatsApp reminder on a member's page) */
+  memberId: z.string().regex(/^[a-f0-9]{24}$/i).optional(),
+});
 
 const nextMonth = (m: string) => {
   const [y, mo] = m.split("-").map(Number);
@@ -44,13 +50,20 @@ const monthsBetween = (from: string, to: string) => {
   return out;
 };
 
+const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v);
+const byMonth = (m: Map<string, number>) =>
+  [...m.entries()]
+    .filter(([, paise]) => paise > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, paise]) => ({ month, paise }));
+
 /** how far ahead the sheet can be drawn (hapta entries are made this far ahead) */
 const MAX_AHEAD = 12;
 
 export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof CollectionSheetQuery>) {
   const today = todayIn(ctx.org.settings.timezone);
   const current = monthOf(today);
-  const target = q.month ?? nextMonth(current);
+  const target = q.month === "current" ? current : (q.month ?? nextMonth(current));
   let latest = current;
   for (let k = 0; k < MAX_AHEAD; k++) latest = nextMonth(latest);
   if (target < current) throw badRequest("Pick this month or a month still to come");
@@ -62,7 +75,7 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
   const c = await cols();
   const [members, insts, loans, dues] = await Promise.all([
     c.members
-      .find({ organizationId: ctx.orgId, status: "active" }, { projection: { name: 1, membershipNumber: 1, phone: 1, haptaShares: 1, upadAdvancePaise: 1, position: 1 } })
+      .find({ organizationId: ctx.orgId, status: "active", ...(q.memberId ? { _id: new ObjectId(q.memberId) } : {}) }, { projection: { name: 1, membershipNumber: 1, phone: 1, haptaShares: 1, upadAdvancePaise: 1, position: 1 } })
       .sort({ position: 1, name: 1, _id: 1 })
       .toArray(),
     c.installments
@@ -77,11 +90,22 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
       .toArray(),
   ]);
 
-  type Acc = { hapta: number; haptaEarlier: number; interest: number; interestEarlier: number; installment: number; installmentEarlier: number; projectedInterest: Map<string, number> };
+  type Acc = {
+    hapta: number;
+    haptaEarlier: number;
+    interest: number;
+    interestEarlier: number;
+    installment: number;
+    installmentEarlier: number;
+    projectedInterest: Map<string, number>;
+    /** earlier months still unpaid, month by month (for the WhatsApp reminder) */
+    haptaMonths: Map<string, number>;
+    interestMonths: Map<string, number>;
+  };
   const acc = new Map<string, Acc>();
   const get = (id: string) => {
     let a = acc.get(id);
-    if (!a) acc.set(id, (a = { hapta: 0, haptaEarlier: 0, interest: 0, interestEarlier: 0, installment: 0, installmentEarlier: 0, projectedInterest: new Map() }));
+    if (!a) acc.set(id, (a = { hapta: 0, haptaEarlier: 0, interest: 0, interestEarlier: 0, installment: 0, installmentEarlier: 0, projectedInterest: new Map(), haptaMonths: new Map(), interestMonths: new Map() }));
     return a;
   };
 
@@ -91,7 +115,10 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
     if (owed <= 0) continue;
     const a = get(i.memberId.toHexString());
     if (i.dueDate >= from) a.hapta += owed;
-    else a.haptaEarlier += owed;
+    else {
+      a.haptaEarlier += owed;
+      add(a.haptaMonths, monthOf(i.dueDate), owed);
+    }
   }
 
   // upad interest already due and unpaid (months up to this one)
@@ -100,7 +127,10 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
     if (owed <= 0) continue;
     const a = get(d.memberId.toHexString());
     if (d.period === target) a.interest += owed;
-    else a.interestEarlier += owed;
+    else {
+      a.interestEarlier += owed;
+      add(a.interestMonths, d.period, owed);
+    }
   }
 
   // upad interest for the months still to come, and installments
@@ -133,7 +163,10 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
       advance -= use;
       advanceUsed += use;
       if (p === target) a.interest += amt - use;
-      else a.interestEarlier += amt - use;
+      else {
+        a.interestEarlier += amt - use;
+        if (amt - use > 0) add(a.interestMonths, p, amt - use);
+      }
     }
     const earlierPaise = a.haptaEarlier + a.interestEarlier + a.installmentEarlier;
     return {
@@ -149,6 +182,9 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
       interestEarlierPaise: a.interestEarlier,
       installmentEarlierPaise: a.installmentEarlier,
       earlierPaise,
+      /** the earlier months behind haptaEarlierPaise / interestEarlierPaise, oldest first */
+      haptaMonths: byMonth(a.haptaMonths),
+      interestMonths: byMonth(a.interestMonths),
       advanceUsedPaise: advanceUsed,
       totalPaise: a.hapta + a.interest + a.installment + earlierPaise,
     };

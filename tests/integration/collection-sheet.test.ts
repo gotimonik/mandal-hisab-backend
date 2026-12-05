@@ -65,6 +65,22 @@ describe("collection sheet", () => {
     expect(row(s, kiran)).toMatchObject({ haptaPaise: 50_000, interestPaise: 20_000, haptaEarlierPaise: 100_000, interestEarlierPaise: 40_000, totalPaise: 210_000 });
   });
 
+  it("lists the earlier months one by one, and can be asked for one member", async () => {
+    const s = await sheet(addMonths(THIS, 2));
+    expect(row(s, kiran).haptaMonths).toEqual([
+      { month: THIS, paise: 50_000 },
+      { month: NEXT, paise: 50_000 },
+    ]);
+    expect(row(s, kiran).interestMonths).toEqual([
+      { month: THIS, paise: 20_000 },
+      { month: NEXT, paise: 20_000 },
+    ]);
+    const one = await ok(api("GET", `/orgs/${orgId}/collection-sheet?month=current&memberId=${kiran}`, { token }));
+    expect(one.month).toBe(THIS);
+    expect(one.rows.map((r: any) => r.memberId)).toEqual([kiran]);
+    expect(one.rows[0].haptaMonths).toEqual([]);
+  });
+
   it("what is paid now comes off next month's sheet", async () => {
     const m = await ok(api("GET", `/orgs/${orgId}/monthly?month=${THIS}`, { token }));
     const inst = m.rows.find((r: any) => r.memberId === asha);
