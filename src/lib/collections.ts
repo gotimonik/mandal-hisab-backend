@@ -290,6 +290,8 @@ async function createIndexes() {
     c.personalEntries.createIndex({ userId: 1, walletId: 1 }),
     c.personalEntries.createIndex({ userId: 1, toWalletId: 1 }, { partialFilterExpression: { toWalletId: { $type: "objectId" } } }),
     c.personalEntries.createIndex({ userId: 1, categoryId: 1, date: -1 }),
+    // the phone's offline copy asks for what changed since its last sync
+    c.personalEntries.createIndex({ userId: 1, updatedAt: 1 }),
     c.personalReminders.createIndex({ userId: 1, isActive: 1, remindAt: 1 }),
     c.personalBills.createIndex({ userId: 1, month: 1 }),
     c.personalBooks.createIndex({ userId: 1, createdAt: 1 }),

@@ -7,6 +7,7 @@ import * as rem from "@/services/personal-reminders.service";
 import * as ms from "@/services/personal-mandal.service";
 import * as bills from "@/services/personal-bills.service";
 import * as books from "@/services/personal-books.service";
+import * as sync from "@/services/personal-sync.service";
 import type { ApiRequest } from "@/lib/http";
 import { BILL_MAX_BYTES, BILL_TOO_BIG, formFile } from "@/services/upload.service";
 import { z } from "zod";
@@ -26,6 +27,9 @@ export function registerPersonalRoutes(r: Router) {
   r.post(`${base}/books`, async (req) => books.createBook(await pauth(req), await req.body(books.BookSchema)));
   r.patch(`${base}/books/:id`, async (req) => books.renameBook(await pauth(req), parseObjectId(req.params.id, "Book"), await req.body(books.BookSchema)));
   r.delete(`${base}/books/:id`, async (req) => books.deleteBook(await pauth(req), parseObjectId(req.params.id, "Book"), await req.body(books.BookDeleteSchema)));
+
+  // the phone's offline copy of the book (see personal-sync.service)
+  r.get(`${base}/sync`, async (req) => sync.pull(await pauth(req), req.queryAs(sync.SyncQuery)));
 
   r.get(`${base}/overview`, async (req) => p.overview(await pauth(req), req.queryAs(p.OverviewQuery)));
   r.get(`${base}/summary`, async (req) => p.summary(await pauth(req), req.queryAs(p.SummaryQuery)));

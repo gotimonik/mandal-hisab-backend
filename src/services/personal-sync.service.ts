@@ -1,0 +1,88 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { cols } from "@/lib/collections";
+import { formatDateOnly } from "@/lib/dates";
+import type { AuthContext } from "@/lib/auth";
+import type { PersonalEntryDoc } from "@/types/models";
+import { billRefOut } from "./personal-bills.service";
+import { realUserId } from "./personal-books.service";
+import { getMandalSync, syncMandal } from "./personal-mandal.service";
+import { listReminders } from "./personal-reminders.service";
+import { ensureSetup, listCategories, listWallets } from "./personal.service";
+
+/**
+ * Personal Hisab on the phone: the app keeps a copy of a book and works on it offline.
+ *
+ * GET /me/personal/sync gives the book's wallets, categories, settings and reminders in full
+ * (they are small) and the entries changed since the last sync. Deletions aren't kept as
+ * records: instead every answer carries the count and a hash of all the book's entry ids; when
+ * the phone's copy doesn't match, it asks again with ids=1 and drops what is gone.
+ *
+ * Changes made offline come back through the usual entry endpoints (with the id the phone made
+ * and an idempotency key), so nothing about saving is different here.
+ */
+
+export const SyncQuery = z.object({
+  since: z.iso.datetime().optional(),
+  ids: z.enum(["1"]).optional(),
+});
+
+/** a little overlap, so a write landing during the previous sync is never missed */
+const OVERLAP_MS = 2 * 60_000;
+
+const entryRaw = (e: PersonalEntryDoc) => ({
+  _id: e._id.toHexString(),
+  type: e.type,
+  amountPaise: e.amountPaise,
+  date: formatDateOnly(e.date),
+  walletId: e.walletId.toHexString(),
+  toWalletId: e.toWalletId ? e.toWalletId.toHexString() : null,
+  categoryId: e.categoryId ? e.categoryId.toHexString() : null,
+  note: e.note ?? null,
+  bill: billRefOut(e.bill),
+  source: e.source ? { organizationId: e.source.organizationId.toHexString(), kind: e.source.kind, part: e.source.part } : null,
+  createdAt: e.createdAt.toISOString(),
+});
+
+/** sha1 of the sorted ids joined with "," — the phone works out the same for its copy */
+export const idsHash = (ids: string[]) => createHash("sha1").update([...ids].sort().join(",")).digest("hex");
+
+export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
+  await ensureSetup(auth);
+  await syncMandal(auth).catch((e) => console.error("[mandal-sync]", e));
+  const c = await cols();
+  const userId = auth.user._id;
+  const serverTime = new Date();
+  const since = q.since ? new Date(new Date(q.since).getTime() - OVERLAP_MS) : null;
+
+  const [wallets, categories, entries, idDocs, orgIds, reminders, mandalSync] = await Promise.all([
+    listWallets(auth),
+    listCategories(auth),
+    c.personalEntries.find({ userId, ...(since ? { updatedAt: { $gte: since } } : {}) }).toArray(),
+    c.personalEntries.find({ userId }, { projection: { _id: 1 } }).toArray(),
+    c.personalEntries.distinct("source.organizationId", { userId, "source.organizationId": { $exists: true } }),
+    listReminders(auth),
+    getMandalSync(auth).catch(() => null),
+  ]);
+  const orgs = orgIds.length ? await c.organizations.find({ _id: { $in: orgIds } }, { projection: { name: 1 } }).toArray() : [];
+  const ids = idDocs.map((d) => d._id.toHexString());
+
+  return {
+    serverTime: serverTime.toISOString(),
+    full: !since,
+    /** whose copy this is, and which book (the main book's id is the person's own id) */
+    user: realUserId(auth).toHexString(),
+    book: { id: userId.toHexString(), name: auth.personal?.bookName ?? "Personal", isMain: auth.personal?.isMain ?? true },
+    person: auth.user.name,
+    wallets: wallets.wallets,
+    categories: categories.categories,
+    settings: { monthlyBudgetPaise: categories.monthlyBudgetPaise, budgetAlerts: categories.budgetAlerts },
+    reminders,
+    mandalSync,
+    mandalNames: Object.fromEntries(orgs.map((o) => [o._id.toHexString(), o.name])),
+    entries: entries.map(entryRaw),
+    entryCount: ids.length,
+    entryHash: idsHash(ids),
+    ids: q.ids ? ids : undefined,
+  };
+}

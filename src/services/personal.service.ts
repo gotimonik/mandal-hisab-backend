@@ -218,8 +218,10 @@ export const EntrySchema = z.object({
   /** a scanned bill to keep with the entry (null on an update = remove it) */
   billId: objectId.optional().nullable(),
   idempotencyKey,
+  /** the id the phone gave an entry made offline (so it can be edited before it reaches us) */
+  id: objectId.optional(),
 });
-export const EntryUpdateSchema = EntrySchema.omit({ idempotencyKey: true });
+export const EntryUpdateSchema = EntrySchema.omit({ idempotencyKey: true, id: true });
 
 type EntryInput = z.infer<typeof EntryUpdateSchema>;
 
@@ -258,13 +260,17 @@ export async function createEntry(auth: AuthContext, input: z.infer<typeof Entry
   if (dup) return { entry: entryOut(dup, await loadBook(userId)), duplicate: true };
   const refs = await checkEntry(userId, input);
   const now = new Date();
-  const doc: PersonalEntryDoc = { _id: new ObjectId(), userId, type: input.type, amountPaise: input.amount, date: input.date, ...refs, note: input.note, idempotencyKey: input.idempotencyKey, createdAt: now, updatedAt: now };
+  const doc: PersonalEntryDoc = { _id: input.id ?? new ObjectId(), userId, type: input.type, amountPaise: input.amount, date: input.date, ...refs, note: input.note, idempotencyKey: input.idempotencyKey, createdAt: now, updatedAt: now };
   try {
     await c.personalEntries.insertOne(doc);
   } catch (e) {
     if (!isDuplicateKeyError(e)) throw e;
     const again = await c.personalEntries.findOne({ userId, idempotencyKey: input.idempotencyKey });
-    if (!again) throw e;
+    if (!again) {
+      // the id the phone made is already taken by another record
+      if (input.id) throw conflict("This entry could not be saved. Please add it again");
+      throw e;
+    }
     return { entry: entryOut(again, await loadBook(userId)), duplicate: true };
   }
   if (input.billId) {
