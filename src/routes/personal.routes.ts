@@ -24,7 +24,7 @@ export function registerPersonalRoutes(r: Router) {
 
   // books: separate hisabs under one login ("Personal", "Office" …)
   r.get(`${base}/books`, async (req) => books.listBooks(await pauth(req)));
-  r.post(`${base}/books`, async (req) => books.createBook(await pauth(req), await req.body(books.BookSchema)));
+  r.post(`${base}/books`, async (req) => books.createBook(await pauth(req), await req.body(books.BookCreateSchema)));
   r.patch(`${base}/books/:id`, async (req) => books.renameBook(await pauth(req), parseObjectId(req.params.id, "Book"), await req.body(books.BookSchema)));
   r.delete(`${base}/books/:id`, async (req) => books.deleteBook(await pauth(req), parseObjectId(req.params.id, "Book"), await req.body(books.BookDeleteSchema)));
 

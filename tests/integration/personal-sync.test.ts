@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ObjectId } from "mongodb";
 import { api, ok, registerAndLogin, uniq } from "../helpers/api";
 import { idsHash } from "@/services/personal-sync.service";
+import { STARTER_CATEGORIES, STARTER_WALLETS } from "@/services/personal.service";
 
 /**
  * Personal Hisab offline: the phone pulls a copy of the book, makes entries offline with its own
@@ -79,5 +80,58 @@ describe("Personal Hisab sync", () => {
     expect(s.book).toMatchObject({ id, isMain: false });
     expect(s.user).toBe(me.userId);
     expect(s.entries).toEqual([]);
+  });
+
+  it("wallets, categories and reminders made offline keep their ids and save once", async () => {
+    const oid = () => new ObjectId().toHexString();
+    const wid = oid();
+    const w1 = await ok(api("POST", "/me/personal/wallets", { token: me.token, body: { id: wid, name: "Paytm", kind: "upi", upiApp: "paytm" } }));
+    expect(w1.wallet._id).toBe(wid);
+    const w2 = await ok(api("POST", "/me/personal/wallets", { token: me.token, body: { id: wid, name: "Paytm", kind: "upi" } }));
+    expect(w2).toMatchObject({ duplicate: true, wallet: { _id: wid } });
+    // another wallet with the same name is still refused
+    expect((await api("POST", "/me/personal/wallets", { token: me.token, body: { id: oid(), name: "paytm" } })).status).toBe(409);
+
+    const kid = oid();
+    const k1 = await ok(api("POST", "/me/personal/categories", { token: me.token, body: { id: kid, kind: "expense", name: "Chai", tone: "amber" } }));
+    expect(k1.category._id).toBe(kid);
+    expect((await ok(api("POST", "/me/personal/categories", { token: me.token, body: { id: kid, kind: "expense", name: "Chai" } }))).duplicate).toBe(true);
+
+    // an entry can use both straight away
+    const eid = oid();
+    await ok(api("POST", "/me/personal/entries", { token: me.token, body: { id: eid, type: "expense", amount: "20", date: today(), walletId: wid, categoryId: kid, idempotencyKey: uniq("pe") } }));
+
+    const rid = oid();
+    const rem = { id: rid, kind: "pay", title: "Rent", amount: "5000", categoryId: kid, walletId: wid, repeat: "monthly", dueDate: today(), time: "10:00", remindBeforeMinutes: 60 };
+    const r1 = await ok(api("POST", "/me/personal/reminders", { token: me.token, body: rem }));
+    expect(r1.reminder._id).toBe(rid);
+    expect((await ok(api("POST", "/me/personal/reminders", { token: me.token, body: rem }))).duplicate).toBe(true);
+    // "paid" offline: the entry the phone already shows keeps its id
+    const paidId = oid();
+    const paid = await ok(api("POST", `/me/personal/reminders/${rid}/paid`, { token: me.token, body: { record: true, entryId: paidId } }));
+    expect(paid.entry._id).toBe(paidId);
+
+    const s = await pull();
+    expect(s.reminderDocs).toEqual([expect.objectContaining({ _id: rid, title: "Rent", anchorDay: Number(today().slice(8, 10)), isActive: true, lastPaidDate: today(), walletId: wid, categoryId: kid })]);
+    expect(s.reminderDocs[0].dueDate > today()).toBe(true);
+    expect(s.books.books[0]).toMatchObject({ _id: me.userId, isMain: true });
+  });
+
+  it("a book made offline gets its id, and its starter wallets and categories the ids the phone gave them", async () => {
+    const oid = () => new ObjectId().toHexString();
+    const id = oid();
+    const starter = { wallets: Object.fromEntries(STARTER_WALLETS.map((w) => [w.key, oid()])), categories: Object.fromEntries(STARTER_CATEGORIES.map((k) => [k.key, oid()])) };
+    const b1 = await ok(api("POST", "/me/personal/books", { token: me.token, body: { id, name: "Shop", starter } }));
+    expect(b1.book._id).toBe(id);
+    const b2 = await ok(api("POST", "/me/personal/books", { token: me.token, body: { id, name: "Shop", starter } }));
+    expect(b2.duplicate).toBe(true);
+    const s = await pull("", me.token, { "x-personal-book": id });
+    expect(s.book.id).toBe(id);
+    expect(s.wallets.map((w: any) => w._id)).toEqual(STARTER_WALLETS.map((w) => starter.wallets[w.key]));
+    expect(s.categories.find((k: any) => k.key === "food")._id).toBe(starter.categories.food);
+    // an entry made offline in that book, with those ids
+    await ok(api("POST", "/me/personal/entries", { token: me.token, headers: { "x-personal-book": id }, body: { id: oid(), type: "expense", amount: "9", date: today(), walletId: starter.wallets.cash, categoryId: starter.categories.food, idempotencyKey: uniq("pe") } }));
+    expect((await pull("", me.token, { "x-personal-book": id })).entryCount).toBe(1);
+    expect((await pull()).books.books.map((b: any) => b._id)).toContain(id);
   });
 });

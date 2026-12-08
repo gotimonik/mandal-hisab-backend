@@ -1,7 +1,7 @@
 import { ObjectId, type UpdateFilter } from "mongodb";
 import { z } from "zod";
 import { cols } from "@/lib/collections";
-import { badRequest, notFound } from "@/lib/errors";
+import { badRequest, conflict, isDuplicateKeyError, notFound } from "@/lib/errors";
 import type { AuthContext } from "@/lib/auth";
 import type { PersonalBookDoc, UserDoc } from "@/types/models";
 import { storage } from "./upload.service";
@@ -23,6 +23,11 @@ const SETTINGS = ["personalSetupAt", "personalMonthlyBudgetPaise", "personalBudg
 
 const bookName = z.string().trim().min(1, "Enter a name").max(40, "Keep the name under 40 characters");
 export const BookSchema = z.object({ name: bookName });
+/** a book made offline on the phone carries its id, and the ids of its starter wallets / categories by key */
+export const BookCreateSchema = BookSchema.extend({
+  id: z.string().regex(/^[a-f0-9]{24}$/).transform((v) => new ObjectId(v)).optional(),
+  starter: z.object({ wallets: z.record(z.string(), z.string().regex(/^[a-f0-9]{24}$/).transform((v) => new ObjectId(v))), categories: z.record(z.string(), z.string().regex(/^[a-f0-9]{24}$/).transform((v) => new ObjectId(v))) }).optional(),
+});
 export const BookDeleteSchema = z.object({ confirmName: z.string().trim() });
 
 const mainName = (u: UserDoc) => u.personalBookName?.trim() || MAIN_BOOK_NAME;
@@ -104,14 +109,26 @@ async function nameFree(me: ObjectId, name: string, except?: ObjectId) {
   return !books.some((b) => !b._id.equals(except ?? new ObjectId()) && same(b.name));
 }
 
-export async function createBook(auth: AuthContext, input: z.infer<typeof BookSchema>) {
+export async function createBook(auth: AuthContext, input: z.infer<typeof BookCreateSchema>) {
   const c = await cols();
   const me = realUserId(auth);
+  // made offline on the phone and sent again after a timeout: the first one got through
+  if (input.id) {
+    const again = await c.personalBooks.findOne({ _id: input.id, userId: me });
+    if (again) return { book: { _id: again._id, name: again.name, isMain: false }, duplicate: true };
+  }
   if ((await c.personalBooks.countDocuments({ userId: me })) >= MAX_BOOKS - 1) throw badRequest(`You can keep up to ${MAX_BOOKS} books`);
   if (!(await nameFree(me, input.name))) throw badRequest("You already have a book with this name");
   const now = new Date();
-  const doc: PersonalBookDoc = { _id: new ObjectId(), userId: me, name: input.name, createdAt: now, updatedAt: now };
-  await c.personalBooks.insertOne(doc);
+  const doc: PersonalBookDoc = { _id: input.id ?? new ObjectId(), userId: me, name: input.name, createdAt: now, updatedAt: now };
+  try {
+    await c.personalBooks.insertOne(doc);
+  } catch (e) {
+    if (isDuplicateKeyError(e)) throw conflict("This book could not be saved. Please add it again");
+    throw e;
+  }
+  // its starter wallets and categories, with the ids the phone already uses for them
+  if (input.starter) await (await import("./personal.service")).setupWithIds(doc._id, input.starter);
   return { book: { _id: doc._id, name: doc.name, isMain: false } };
 }
 

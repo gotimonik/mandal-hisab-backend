@@ -1,7 +1,7 @@
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { cols } from "@/lib/collections";
-import { badRequest, notFound } from "@/lib/errors";
+import { badRequest, conflict, isDuplicateKeyError, notFound } from "@/lib/errors";
 import { clampedDate, formatDateOnly, todayIn, utcAddDays } from "@/lib/dates";
 import type { AuthContext } from "@/lib/auth";
 import type { PersonalReminderDoc, ReminderRepeat } from "@/types/models";
@@ -53,8 +53,10 @@ export const ReminderSchema = z.object({
   dueDate: dateOnly,
   time: z.string().regex(TIME, "Choose a time"),
   remindBeforeMinutes: remindBefore,
+  /** made offline on the phone */
+  id: objectId.optional(),
 });
-export const ReminderUpdateSchema = ReminderSchema.extend({ isActive: z.boolean().optional() });
+export const ReminderUpdateSchema = ReminderSchema.omit({ id: true }).extend({ isActive: z.boolean().optional() });
 
 const kindOf = (r: Pick<PersonalReminderDoc, "kind">) => r.kind ?? "pay";
 
@@ -93,9 +95,18 @@ export async function createReminder(auth: AuthContext, input: z.infer<typeof Re
   const userId = auth.user._id;
   await checkRefs(userId, input);
   const now = new Date();
-  const doc: PersonalReminderDoc = { _id: new ObjectId(), userId, ...fields(input), isActive: true, createdAt: now, updatedAt: now };
+  const doc: PersonalReminderDoc = { _id: input.id ?? new ObjectId(), userId, ...fields(input), isActive: true, createdAt: now, updatedAt: now };
   for (const k of ["note", "person", "phone"] as const) if (!doc[k]) delete doc[k];
-  await (await cols()).personalReminders.insertOne(doc);
+  const c = await cols();
+  try {
+    await c.personalReminders.insertOne(doc);
+  } catch (e) {
+    if (!isDuplicateKeyError(e) || !input.id) throw e;
+    // sent again after a timeout: the first one got through
+    const again = await c.personalReminders.findOne({ _id: input.id, userId });
+    if (!again) throw conflict("This reminder could not be saved. Please add it again");
+    return { reminder: await reminderOut(again), duplicate: true };
+  }
   return { reminder: await reminderOut(doc) };
 }
 
@@ -148,6 +159,8 @@ export const PaidSchema = z.object({
   date: dateOnly.optional(),
   walletId: objectId.optional(),
   categoryId: objectId.optional(),
+  /** the id the phone gave the entry it already shows (marked paid offline) */
+  entryId: objectId.optional(),
 });
 
 /** "Paid": optionally add the spending entry, then go to the next due date. Safe to tap twice. */
@@ -177,7 +190,7 @@ export async function markPaid(auth: AuthContext, id: ObjectId, input: z.infer<t
     const note = receive && r.person ? `${r.title} · ${r.person}` : r.title;
     // a partial receipt is keyed by the amount still due, so the next part gets its own entry
     const key = `rem-${r._id.toHexString()}-${formatDateOnly(r.dueDate)}${receive && r.repeat === "once" && r.amountPaise ? `-${r.amountPaise}` : ""}`;
-    const res = await createEntry(auth, { type: receive ? "income" : "expense", amount, date, walletId, categoryId, toWalletId: null, note, idempotencyKey: key });
+    const res = await createEntry(auth, { type: receive ? "income" : "expense", amount, date, walletId, categoryId, toWalletId: null, note, idempotencyKey: key, id: input.entryId });
     entry = res.entry;
   }
   if (input.partial) {

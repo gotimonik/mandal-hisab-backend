@@ -27,11 +27,11 @@ export const WALLET_KINDS = ["cash", "bank", "upi", "card", "other"] as const;
 export const TONES = ["indigo", "orange", "amber", "rose", "emerald", "sky", "violet", "pink", "slate"] as const;
 
 /** Starter wallets and categories, made on the first visit. `key` lets the app translate them. */
-const STARTER_WALLETS: { key: string; name: string; kind: (typeof WALLET_KINDS)[number] }[] = [
+export const STARTER_WALLETS: { key: string; name: string; kind: (typeof WALLET_KINDS)[number] }[] = [
   { key: "cash", name: "Cash", kind: "cash" },
   { key: "bank", name: "Bank / UPI", kind: "bank" },
 ];
-const STARTER_CATEGORIES: { kind: "expense" | "income"; key: string; name: string; tone: (typeof TONES)[number]; icon: string }[] = [
+export const STARTER_CATEGORIES: { kind: "expense" | "income"; key: string; name: string; tone: (typeof TONES)[number]; icon: string }[] = [
   { kind: "expense", key: "food", name: "Food & dining", tone: "orange", icon: "utensils" },
   { kind: "expense", key: "groceries", name: "Groceries", tone: "emerald", icon: "shopping-cart" },
   { kind: "expense", key: "transport", name: "Travel & fuel", tone: "sky", icon: "fuel" },
@@ -87,6 +87,28 @@ export async function ensureSetup(auth: AuthContext) {
   }
   await writeBookSettings(userId, { $set: { personalSetupAt: now } }, { personalSetupAt: { $exists: false } });
   auth.user.personalSetupAt = now;
+}
+
+/**
+ * A book made offline on the phone: its starter wallets and categories get the ids the phone
+ * already gave them (by key), so entries made offline in that book can use them.
+ */
+export async function setupWithIds(userId: ObjectId, ids: { wallets: Record<string, ObjectId>; categories: Record<string, ObjectId> }) {
+  const c = await cols();
+  const now = new Date();
+  const ignoreDup = (e: unknown) => {
+    if (!isDuplicateKeyError(e)) throw e;
+  };
+  const idFor = (map: Record<string, ObjectId>, key: string) => map[key] ?? new ObjectId();
+  await c.personalWallets.insertMany(STARTER_WALLETS.map((w) => ({ _id: idFor(ids.wallets, w.key), userId, ...w, openingBalancePaise: 0, isArchived: false, createdAt: now, updatedAt: now })), { ordered: false }).catch(ignoreDup);
+  await c.personalCategories.insertMany(STARTER_CATEGORIES.map((k) => ({ _id: idFor(ids.categories, k.key), userId, ...k, monthlyBudgetPaise: null, isArchived: false, createdAt: now, updatedAt: now })), { ordered: false }).catch(ignoreDup);
+  await writeBookSettings(userId, { $set: { personalSetupAt: now } }, { personalSetupAt: { $exists: false } });
+}
+
+/** A record made offline is sent again after a timeout: the id the phone gave it is already this person's → the same answer as the first time. */
+async function sameIdRetry<T extends { _id: ObjectId; userId: ObjectId }>(col: import("mongodb").Collection<T>, id: ObjectId | undefined, userId: ObjectId): Promise<T | null> {
+  if (!id) return null;
+  return (await col.findOne({ _id: id, userId } as import("mongodb").Filter<T>)) as T | null;
 }
 
 /* ------------------------------------------------------------------ shared lookups */
@@ -543,7 +565,7 @@ export async function listWallets(auth: AuthContext) {
 const walletName = z.string().trim().min(1, "Enter a name").max(60);
 /** Which UPI app a "upi" wallet is (PhonePe, GPay …): a label for the icon and for matching screenshots. */
 const upiApp = z.enum(UPI_APPS).nullable();
-export const WalletSchema = z.object({ name: walletName, kind: z.enum(WALLET_KINDS).default("cash"), upiApp: upiApp.optional(), openingBalance: money({ allowZero: true }).default(0) });
+export const WalletSchema = z.object({ name: walletName, kind: z.enum(WALLET_KINDS).default("cash"), upiApp: upiApp.optional(), openingBalance: money({ allowZero: true }).default(0), /** made offline on the phone */ id: objectId.optional() });
 export const WalletUpdateSchema = z.object({ name: walletName.optional(), kind: z.enum(WALLET_KINDS).optional(), upiApp: upiApp.optional(), openingBalance: money({ allowZero: true }).optional(), isArchived: z.boolean().optional() });
 
 const nameTaken = (what: string) => conflict(`You already have a ${what} with this name`);
@@ -552,12 +574,15 @@ export async function createWallet(auth: AuthContext, input: z.infer<typeof Wall
   await ensureSetup(auth);
   const c = await cols();
   const now = new Date();
-  const doc: PersonalWalletDoc = { _id: new ObjectId(), userId: own(auth), name: input.name, kind: input.kind, ...(input.kind === "upi" && input.upiApp ? { upiApp: input.upiApp } : {}), openingBalancePaise: input.openingBalance, isArchived: false, createdAt: now, updatedAt: now };
+  const doc: PersonalWalletDoc = { _id: input.id ?? new ObjectId(), userId: own(auth), name: input.name, kind: input.kind, ...(input.kind === "upi" && input.upiApp ? { upiApp: input.upiApp } : {}), openingBalancePaise: input.openingBalance, isArchived: false, createdAt: now, updatedAt: now };
   try {
     await c.personalWallets.insertOne(doc);
   } catch (e) {
-    if (isDuplicateKeyError(e)) throw nameTaken("wallet");
-    throw e;
+    if (!isDuplicateKeyError(e)) throw e;
+    const again = await sameIdRetry(c.personalWallets, input.id, own(auth));
+    if (again) return { wallet: walletOut(again), duplicate: true };
+    if (input.id && (await c.personalWallets.countDocuments({ _id: input.id }, { limit: 1 }))) throw conflict("This wallet could not be saved. Please add it again");
+    throw nameTaken("wallet");
   }
   return { wallet: walletOut(doc) };
 }
@@ -628,7 +653,7 @@ const catName = z.string().trim().min(1, "Enter a name").max(60);
 const budget = z.union([money({ allowZero: true }), z.literal("").transform(() => 0), z.null().transform(() => 0)]);
 /** an icon name from the app's icon set; the app shows a default for names it doesn't know */
 const icon = z.string().regex(/^[a-z0-9-]{1,30}$/, "Choose an icon");
-export const CategorySchema = z.object({ kind: z.enum(["expense", "income"]), name: catName, tone: z.enum(TONES).default("slate"), icon: icon.optional(), monthlyBudget: budget.optional() });
+export const CategorySchema = z.object({ kind: z.enum(["expense", "income"]), name: catName, tone: z.enum(TONES).default("slate"), icon: icon.optional(), monthlyBudget: budget.optional(), /** made offline on the phone */ id: objectId.optional() });
 export const CategoryUpdateSchema = z.object({ name: catName.optional(), tone: z.enum(TONES).optional(), icon: icon.optional(), monthlyBudget: budget.optional(), isArchived: z.boolean().optional() });
 
 export async function createCategory(auth: AuthContext, input: z.infer<typeof CategorySchema>) {
@@ -636,7 +661,7 @@ export async function createCategory(auth: AuthContext, input: z.infer<typeof Ca
   const c = await cols();
   const now = new Date();
   const doc: PersonalCategoryDoc = {
-    _id: new ObjectId(),
+    _id: input.id ?? new ObjectId(),
     userId: own(auth),
     kind: input.kind,
     name: input.name,
@@ -650,8 +675,11 @@ export async function createCategory(auth: AuthContext, input: z.infer<typeof Ca
   try {
     await c.personalCategories.insertOne(doc);
   } catch (e) {
-    if (isDuplicateKeyError(e)) throw nameTaken("category");
-    throw e;
+    if (!isDuplicateKeyError(e)) throw e;
+    const again = await sameIdRetry(c.personalCategories, input.id, own(auth));
+    if (again) return { category: categoryOut(again), duplicate: true };
+    if (input.id && (await c.personalCategories.countDocuments({ _id: input.id }, { limit: 1 }))) throw conflict("This category could not be saved. Please add it again");
+    throw nameTaken("category");
   }
   return { category: categoryOut(doc) };
 }

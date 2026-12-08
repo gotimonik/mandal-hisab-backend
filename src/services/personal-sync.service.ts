@@ -3,9 +3,9 @@ import { z } from "zod";
 import { cols } from "@/lib/collections";
 import { formatDateOnly } from "@/lib/dates";
 import type { AuthContext } from "@/lib/auth";
-import type { PersonalEntryDoc } from "@/types/models";
+import type { PersonalEntryDoc, PersonalReminderDoc } from "@/types/models";
 import { billRefOut } from "./personal-bills.service";
-import { realUserId } from "./personal-books.service";
+import { listBooks, realUserId } from "./personal-books.service";
 import { getMandalSync, syncMandal } from "./personal-mandal.service";
 import { listReminders } from "./personal-reminders.service";
 import { ensureSetup, listCategories, listWallets } from "./personal.service";
@@ -44,6 +44,27 @@ const entryRaw = (e: PersonalEntryDoc) => ({
   createdAt: e.createdAt.toISOString(),
 });
 
+/** A reminder as stored, so the phone can work out "due today", "paid → next month" … offline. */
+const reminderRaw = (r: PersonalReminderDoc) => ({
+  _id: r._id.toHexString(),
+  kind: r.kind ?? "pay",
+  title: r.title,
+  note: r.note ?? null,
+  person: r.person ?? null,
+  phone: r.phone ?? null,
+  amountPaise: r.amountPaise ?? null,
+  categoryId: r.categoryId ? r.categoryId.toHexString() : null,
+  walletId: r.walletId ? r.walletId.toHexString() : null,
+  repeat: r.repeat,
+  dueDate: formatDateOnly(r.dueDate),
+  time: r.time,
+  anchorDay: r.anchorDay,
+  remindBeforeMinutes: r.remindBeforeMinutes,
+  notifiedFor: r.notifiedFor ? formatDateOnly(r.notifiedFor) : null,
+  isActive: r.isActive,
+  lastPaidDate: r.lastPaidDate ? formatDateOnly(r.lastPaidDate) : null,
+});
+
 /** sha1 of the sorted ids joined with "," — the phone works out the same for its copy */
 export const idsHash = (ids: string[]) => createHash("sha1").update([...ids].sort().join(",")).digest("hex");
 
@@ -55,14 +76,16 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
   const serverTime = new Date();
   const since = q.since ? new Date(new Date(q.since).getTime() - OVERLAP_MS) : null;
 
-  const [wallets, categories, entries, idDocs, orgIds, reminders, mandalSync] = await Promise.all([
+  const [wallets, categories, entries, idDocs, orgIds, reminders, reminderDocs, mandalSync, books] = await Promise.all([
     listWallets(auth),
     listCategories(auth),
     c.personalEntries.find({ userId, ...(since ? { updatedAt: { $gte: since } } : {}) }).toArray(),
     c.personalEntries.find({ userId }, { projection: { _id: 1 } }).toArray(),
     c.personalEntries.distinct("source.organizationId", { userId, "source.organizationId": { $exists: true } }),
     listReminders(auth),
+    c.personalReminders.find({ userId }).toArray(),
     getMandalSync(auth).catch(() => null),
+    listBooks(auth),
   ]);
   const orgs = orgIds.length ? await c.organizations.find({ _id: { $in: orgIds } }, { projection: { name: 1 } }).toArray() : [];
   const ids = idDocs.map((d) => d._id.toHexString());
@@ -78,7 +101,11 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
     categories: categories.categories,
     settings: { monthlyBudgetPaise: categories.monthlyBudgetPaise, budgetAlerts: categories.budgetAlerts },
     reminders,
+    /** the same reminders as stored (the phone works out their status itself) */
+    reminderDocs: reminderDocs.map(reminderRaw),
     mandalSync,
+    /** all the person's books (for switching, adding and renaming offline) */
+    books: { activeId: books.activeId.toHexString(), max: books.max, books: books.books.map((b) => ({ _id: b._id.toHexString(), name: b.name, isMain: b.isMain })) },
     mandalNames: Object.fromEntries(orgs.map((o) => [o._id.toHexString(), o.name])),
     entries: entries.map(entryRaw),
     entryCount: ids.length,
