@@ -56,5 +56,17 @@ describe("across my Mandals", () => {
     expect(res.items[0]).toMatchObject({ name: "Hisab One", linked: true, member: { name: "Chirag Joshi" } });
     expect(typeof res.items[0].savingsPaise).toBe("number");
     expect(res.items[0].payNowPaise).toBe(res.items[0].haptaDuePaise + res.items[0].upadInterestDuePaise + res.items[0].upadInstallmentDuePaise);
+    // the next hapta not yet due (or none)
+    const next = res.items[0].nextHapta;
+    if (next) expect(next).toEqual({ dueDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), amountPaise: expect.any(Number) });
+
+    // Personal Hisab shows the same, offline too: in its sync when asked (main book only)
+    const plain = await ok(api("GET", "/me/personal/sync", { token: u.token }));
+    expect(plain.mandals).toBeUndefined();
+    const withM = await ok(api("GET", "/me/personal/sync?mandals=1", { token: u.token }));
+    expect(withM.mandals.items).toEqual([expect.objectContaining({ organizationId: a.orgId, name: "Hisab One", savingsPaise: res.items[0].savingsPaise, payNowPaise: res.items[0].payNowPaise, nextHapta: res.items[0].nextHapta })]);
+    const book = await ok(api("POST", "/me/personal/books", { token: u.token, body: { name: "Office" } }));
+    const extra = await ok(api("GET", "/me/personal/sync?mandals=1", { token: u.token, headers: { "x-personal-book": book.book._id } }));
+    expect(extra.mandals).toBeUndefined();
   });
 });

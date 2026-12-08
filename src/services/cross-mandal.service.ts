@@ -6,7 +6,7 @@ import { requireOrgAccess, type AuthContext, type OrgContext } from "@/lib/auth"
 import { permissionsFor } from "@/lib/permissions";
 import { withSettingsDefaults } from "@/lib/org-defaults";
 import { badRequest } from "@/lib/errors";
-import { todayIn } from "@/lib/dates";
+import { formatDateOnly, todayIn } from "@/lib/dates";
 import type { MemberDoc, OrganizationDoc } from "@/types/models";
 import { createMember } from "./member.service";
 
@@ -210,7 +210,7 @@ export async function myMandals(auth: AuthContext) {
       if (!memberId) return { ...base, linked: false as const };
       const today = todayIn(org.settings.timezone);
       await refreshFundLoanDues(org);
-      const [member, ledger, dues, loans, interest, instMap] = await Promise.all([
+      const [member, ledger, dues, loans, interest, instMap, next] = await Promise.all([
         c.members.findOne({ _id: memberId, organizationId: org._id }, { projection: { name: 1, membershipNumber: 1, status: 1 } }),
         c.memberLedger.aggregate<{ s: number }>([{ $match: { organizationId: org._id, memberId } }, { $group: { _id: null, s: { $sum: { $subtract: ["$creditPaise", "$debitPaise"] } } } }]).toArray(),
         c.installments
@@ -229,6 +229,8 @@ export async function myMandals(auth: AuthContext) {
           ])
           .toArray(),
         installmentDueByMember(org, [memberId]),
+        // the next hapta not yet due (for "next: ₹500 on 10 Jan")
+        c.installments.findOne({ organizationId: org._id, memberId, state: "active", dueDate: { $gt: today } }, { sort: { dueDate: 1 }, projection: { dueDate: 1, amountPaise: 1, penaltyPaise: 1, paidPaise: 1, penaltyPaidPaise: 1 } }),
       ]);
       if (!member) return { ...base, linked: false as const };
       const haptaDuePaise = dues[0]?.s ?? 0;
@@ -246,6 +248,8 @@ export async function myMandals(auth: AuthContext) {
         upadInstallmentDuePaise,
         /** everything to pay now in this Mandal */
         payNowPaise: haptaDuePaise + upadInterestDuePaise + upadInstallmentDuePaise,
+        /** the next hapta coming up (not yet due) */
+        nextHapta: next ? { dueDate: formatDateOnly(next.dueDate), amountPaise: Math.max(0, next.amountPaise + next.penaltyPaise - next.paidPaise - next.penaltyPaidPaise) } : null,
       };
     }),
   );

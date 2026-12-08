@@ -9,6 +9,7 @@ import { listBooks, realUserId } from "./personal-books.service";
 import { getMandalSync, syncMandal } from "./personal-mandal.service";
 import { listReminders } from "./personal-reminders.service";
 import { ensureSetup, listCategories, listWallets } from "./personal.service";
+import { myMandals } from "./cross-mandal.service";
 
 /**
  * Personal Hisab on the phone: the app keeps a copy of a book and works on it offline.
@@ -25,6 +26,8 @@ import { ensureSetup, listCategories, listWallets } from "./personal.service";
 export const SyncQuery = z.object({
   since: z.iso.datetime().optional(),
   ids: z.enum(["1"]).optional(),
+  /** also my hisab in each of my Mandals (savings, upad, what's due) — the phone asks every few minutes, not every sync */
+  mandals: z.enum(["1"]).optional(),
 });
 
 /** a little overlap, so a write landing during the previous sync is never missed */
@@ -87,6 +90,9 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
     getMandalSync(auth).catch(() => null),
     listBooks(auth),
   ]);
+  // Mandal money belongs to the person's main book only (like copying Mandal money in)
+  const isMain = auth.personal?.isMain ?? true;
+  const mandals = q.mandals && isMain ? await myMandals(auth).catch((e) => (console.error("[personal-sync] mandals", e), null)) : null;
   const orgs = orgIds.length ? await c.organizations.find({ _id: { $in: orgIds } }, { projection: { name: 1 } }).toArray() : [];
   const ids = idDocs.map((d) => d._id.toHexString());
 
@@ -107,6 +113,17 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
     /** all the person's books (for switching, adding and renaming offline) */
     books: { activeId: books.activeId.toHexString(), max: books.max, books: books.books.map((b) => ({ _id: b._id.toHexString(), name: b.name, isMain: b.isMain })) },
     mandalNames: Object.fromEntries(orgs.map((o) => [o._id.toHexString(), o.name])),
+    /** asked with mandals=1, main book only: my hisab in each Mandal I'm a member of (undefined = not asked) */
+    mandals: mandals
+      ? {
+          at: serverTime.toISOString(),
+          items: mandals.items.flatMap((m) =>
+            m.linked
+              ? [{ organizationId: m._id.toHexString(), name: m.name, currency: m.currency, savingsPaise: m.savingsPaise, upadPaise: m.upadPaise, haptaDuePaise: m.haptaDuePaise, haptaDueMonths: m.haptaDueMonths, upadInterestDuePaise: m.upadInterestDuePaise, upadInstallmentDuePaise: m.upadInstallmentDuePaise, payNowPaise: m.payNowPaise, nextHapta: m.nextHapta }]
+              : [],
+          ),
+        }
+      : undefined,
     entries: entries.map(entryRaw),
     entryCount: ids.length,
     entryHash: idsHash(ids),
