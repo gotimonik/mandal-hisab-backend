@@ -879,6 +879,8 @@ export async function fundLoanTotals(org: Pick<OrganizationDoc, "_id" | "setting
   return {
     activeLoans: loans.length,
     outstandingPaise: loans.reduce((s, l) => s + l.outstandingPaise, 0),
+    /** a full month's interest on the upad out now (monthly rate × outstanding, per upad) */
+    monthlyInterestPaise: loans.reduce((s, l) => s + rateInterest(l.outstandingPaise, l.monthlyRate), 0),
     interestDuePaise: dues[0]?.t ?? 0,
     /** upad interest members have paid ahead (owed to them until used) */
     advancePaise: adv[0]?.t ?? 0,

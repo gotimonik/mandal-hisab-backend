@@ -22,6 +22,12 @@ describe("member hisab link", () => {
     expect(view.upads[0]).toMatchObject({ outstandingPaise: 500_000 });
     expect(JSON.stringify(view)).not.toContain("9876543210"); // nothing more than their hisab
 
+    // where they stand if the Mandal settled today: their part of the Mandal's ₹20,000 − the upad
+    const holders = (await ok(api("GET", `/orgs/${o.orgId}/members`, { token: t }))).items.filter((m: { status: string }) => m.status === "active").length;
+    expect(view.standing).toMatchObject({ shares: 1, savingsPaise: 0, upadOwedPaise: 500_000, interestDuePaise: 0, perSharePaise: Math.trunc(2_000_000 / holders) });
+    expect(Math.abs(view.standing.mandalSharePaise - 2_000_000 / holders)).toBeLessThanOrEqual(1);
+    expect(view.standing.netPaise).toBe(view.standing.mandalSharePaise - 500_000);
+
     // a tampered link
     expect((await api("GET", `/public/member-hisab/${link.token.slice(0, -2)}xx`)).status).toBe(404);
 

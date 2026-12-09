@@ -9,6 +9,7 @@ import type { OrgContext } from "@/lib/auth";
 import { dateOnly } from "@/validators/common";
 import { FUND_LOANS, accountBalances, accountClass, accountLabels, faKey, normalBalance } from "./ledger.service";
 import { fundLoanTotals } from "./fund-loan.service";
+import { mandalShareValue } from "./membership.service";
 import { loanSummary } from "./loan.service";
 import { memberSchemes } from "./scheme.service";
 
@@ -213,6 +214,7 @@ export async function adminDashboard(ctx: OrgContext) {
     [mh],
     [ia],
     fundLoans,
+    shareValue,
     totalMembers,
     wd,
     [activeAgg, pendingPayments, pendingExpenses, pendingMemberships, accounts, recent, pendingUpadRequests, pendingUpadPayments, otherMembers, otherLogins],
@@ -224,6 +226,7 @@ export async function adminDashboard(ctx: OrgContext) {
     mhP,
     iaP,
     fundLoanTotals(ctx.org),
+    mandalShareValue(orgId),
     c.members.countDocuments({ organizationId: orgId, status: { $ne: "left" } }),
     c.withdrawals.find({ organizationId: orgId, status: "paid" }).sort({ date: -1, createdAt: -1 }).limit(5).toArray(),
     Promise.all([
@@ -315,6 +318,10 @@ export async function adminDashboard(ctx: OrgContext) {
       fundLoansOutstandingPaise: fundLoans.outstandingPaise,
       fundLoanInterestDuePaise: fundLoans.interestDuePaise,
       activeFundLoans: fundLoans.activeLoans,
+      /** insights: a full month's interest on the upad out now, and the Mandal's own money per share */
+      upadMonthlyInterestPaise: fundLoans.monthlyInterestPaise,
+      mandalOwnPaise: shareValue.mandalOwnPaise,
+      perShareMandalPaise: shareValue.perShareMandalPaise,
       /** cash + money lent out of the fund */
       mandalFundPaise: accounts.reduce((s, a) => s + byKey(ledgerFacet.allTime, faKey(a._id)), 0) + fundLoans.outstandingPaise,
       monthExpectedPaise: monthHapta.expected,

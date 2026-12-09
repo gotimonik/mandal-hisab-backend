@@ -68,6 +68,9 @@ describe("loans from the Mandal fund", () => {
     expect(d.totals.mandalFundPaise).toBe(500_000);
     expect(d.totals.totalMemberBalancesPaise).toBe(500_000);
     expect(await balance(o, m[0])).toBe(100_000); // borrowing is not a withdrawal
+    // dashboard insights: a month's interest on the upad out (10% of ₹3,000); no Mandal money of its own yet
+    expect(d.totals.upadMonthlyInterestPaise).toBe(30_000);
+    expect(d.totals).toMatchObject({ mandalOwnPaise: 0, perShareMandalPaise: 0 });
   });
 
   it("charges ₹300 interest from the next month and shows it on the month screen", async () => {

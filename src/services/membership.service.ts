@@ -252,14 +252,41 @@ export async function waiveJoining(ctx: OrgContext, memberId: ObjectId, input: z
 
 /* ------------------------------------------------------------------ leaving */
 
+/**
+ * A member's part of the Mandal's own money right now (what closing or leaving would pay them on
+ * top of their savings): only shareholders get a part, split by shares exactly to the paisa.
+ */
+/** The Mandal's own money and what one share of it is worth today (shareholders only). */
+export async function mandalShareValue(orgId: ObjectId) {
+  const pos = await mandalPosition(orgId);
+  const holderShares = pos.holders.reduce((t, m) => t + sharesOf(m), 0);
+  return { mandalOwnPaise: pos.mandalOwnPaise, holderShares, perShareMandalPaise: holderShares ? Math.trunc(pos.mandalOwnPaise / holderShares) : 0 };
+}
+
+export async function memberMandalShare(orgId: ObjectId, memberId: ObjectId) {
+  const pos = await mandalPosition(orgId);
+  const isHolder = pos.holders.some((m) => m._id.equals(memberId));
+  const holderShares = pos.holders.reduce((t, m) => t + sharesOf(m), 0);
+  const split = splitSigned(pos.mandalOwnPaise, pos.holders.map((m) => ({ id: m._id.toHexString(), w: sharesOf(m) })));
+  const holder = pos.holders.find((m) => m._id.equals(memberId));
+  return {
+    pos,
+    isHolder,
+    shares: holder ? sharesOf(holder) : 0,
+    holderShares,
+    perShareMandalPaise: holderShares ? Math.trunc(pos.mandalOwnPaise / holderShares) : 0,
+    mandalSharePaise: isHolder ? (split.get(memberId.toHexString()) ?? 0) : 0,
+  };
+}
+
 export async function leavingQuote(ctx: OrgContext, memberId: ObjectId) {
   const c = await cols();
   const member = await c.members.findOne({ _id: memberId, organizationId: ctx.orgId });
   if (!member) throw notFound("Member");
   const today = todayIn(ctx.org.settings.timezone);
   const owed = { $subtract: [{ $add: ["$amountPaise", "$penaltyPaise"] }, { $add: ["$paidPaise", "$penaltyPaidPaise"] }] };
-  const [pos, loans, fl, unpaid, pendingPayments, pendingClaims, pendingRequests, emiLoans] = await Promise.all([
-    mandalPosition(ctx.orgId),
+  const [share, loans, fl, unpaid, pendingPayments, pendingClaims, pendingRequests, emiLoans] = await Promise.all([
+    memberMandalShare(ctx.orgId, memberId),
     c.fundLoans.find({ organizationId: ctx.orgId, memberId, status: "active" }, { projection: { outstandingPaise: 1 } }).toArray(),
     fundLoanTotals(ctx.org, memberId),
     c.installments
@@ -275,10 +302,7 @@ export async function leavingQuote(ctx: OrgContext, memberId: ObjectId) {
     c.loans.countDocuments({ organizationId: ctx.orgId, memberId, status: { $in: ["applied", "approved", "active"] } }),
   ]);
   const id = memberId.toHexString();
-  const isHolder = pos.holders.some((m) => m._id.equals(memberId));
-  const holderShares = pos.holders.reduce((t, m) => t + sharesOf(m), 0);
-  const split = splitSigned(pos.mandalOwnPaise, pos.holders.map((m) => ({ id: m._id.toHexString(), w: sharesOf(m) })));
-  const mandalSharePaise = isHolder ? (split.get(id) ?? 0) : 0;
+  const { pos, isHolder, holderShares, mandalSharePaise } = share;
   const savingsPaise = member.balancePaise ?? 0;
   const upadOwedPaise = loans.reduce((t, l) => t + l.outstandingPaise, 0);
   const netPaise = savingsPaise + mandalSharePaise - upadOwedPaise;

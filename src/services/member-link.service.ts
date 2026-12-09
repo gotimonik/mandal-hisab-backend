@@ -11,6 +11,7 @@ import { withSettingsDefaults } from "@/lib/org-defaults";
 import type { OrgContext } from "@/lib/auth";
 import { memberDues } from "./member-collect.service";
 import { refreshFundLoanDues } from "./fund-loan.service";
+import { memberMandalShare } from "./membership.service";
 
 /**
  * A member's own hisab, read-only, behind a private link the admin sends on WhatsApp — so members
@@ -64,17 +65,36 @@ export async function publicMemberHisab(token: string) {
   // the read-only money functions only need the Mandal; nobody is signed in here
   const ctx = { orgId: org._id, org } as unknown as OrgContext;
   await refreshFundLoanDues(org);
-  const [dues, loans, recent] = await Promise.all([
+  const [dues, loans, recent, share] = await Promise.all([
     memberDues(ctx, member._id),
     c.fundLoans.find({ organizationId: org._id, memberId: member._id, status: "active" }, { projection: { number: 1, date: 1, principalPaise: 1, outstandingPaise: 1, monthlyRate: 1 } }).sort({ date: 1 }).toArray(),
     c.memberLedger.find({ organizationId: org._id, memberId: member._id }, { projection: { date: 1, kind: 1, description: 1, creditPaise: 1, debitPaise: 1 } }).sort({ date: -1, createdAt: -1 }).limit(12).toArray(),
+    memberMandalShare(org._id, member._id),
   ]);
+  const savingsPaise = member.balancePaise ?? 0;
+  const upadOwedPaise = loans.reduce((t, l) => t + l.outstandingPaise, 0);
+  const interestDuePaise = dues.interest?.toPayPaise ?? 0;
   const h = org.settings.monthlyHapta;
   return {
     asOf: todayIn(org.settings.timezone),
     mandal: { name: org.name, city: org.city ?? null, logoUrl: org.logoUrl ?? null, currency: org.settings.currency, contactPhone: org.contactPhone ?? null },
     member: { name: member.name, membershipNumber: member.membershipNumber, shares: member.haptaShares ?? 1, status: member.status, joiningDate: member.joiningDate },
-    savingsPaise: member.balancePaise ?? 0,
+    savingsPaise,
+    haptaTreatment: org.settings.haptaTreatment,
+    /**
+     * Where the member stands if the Mandal were settled today (as leaving or closing works it
+     * out): savings + their part of the Mandal's own money − upad still to return − upad interest
+     * due. Unpaid hapta isn't taken off: paying it adds the same to their savings.
+     */
+    standing: {
+      shares: share.shares,
+      perSharePaise: share.perShareMandalPaise,
+      mandalSharePaise: share.mandalSharePaise,
+      savingsPaise,
+      upadOwedPaise,
+      interestDuePaise,
+      netPaise: savingsPaise + share.mandalSharePaise - upadOwedPaise - interestDuePaise,
+    },
     haptaPerMonthPaise: h ? h.amountPaise * (member.haptaShares ?? 1) : null,
     haptaDueDay: h?.dueDay ?? null,
     upads: loans.map((l) => ({ number: l.number, date: l.date, principalPaise: l.principalPaise, outstandingPaise: l.outstandingPaise, monthlyRate: l.monthlyRate })),
