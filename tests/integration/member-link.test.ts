@@ -43,4 +43,54 @@ describe("member hisab link", () => {
     const member = await addUser(o.orgId, o.code, t, "member", kiran);
     expect((await api("POST", `/orgs/${o.orgId}/members/${kiran}/link`, { token: member.token })).status).toBe(403);
   });
+
+  it("gives many members' links at once for the WhatsApp reminders, leaving out links turned off", async () => {
+    const o = await setupOrg("Links Mandal");
+    const t = o.admin.token;
+    const add = async (name: string) => (await ok(api("POST", `/orgs/${o.orgId}/members`, { token: t, body: { name } })))._id as string;
+    const [a, b, c] = [await add("Asha"), await add("Bhavin"), await add("Chirag")];
+    const had = await ok(api("POST", `/orgs/${o.orgId}/members/${a}/link`, { token: t }));
+    await ok(api("POST", `/orgs/${o.orgId}/members/${c}/link`, { token: t }));
+    await ok(api("DELETE", `/orgs/${o.orgId}/members/${c}/link`, { token: t }));
+
+    const { links } = await ok(api("POST", `/orgs/${o.orgId}/member-links`, { token: t, body: { memberIds: [a, b, c] } }));
+    expect(links[a]).toBe(had.path); // the link already sent stays the same
+    expect(links[b]).toMatch(/^\/h\//);
+    expect(links[c]).toBeUndefined(); // turned off on purpose
+    expect((await api("GET", `/public/member-hisab/${links[b].slice(3)}`)).status).toBe(200);
+    // asking again: the same links
+    expect((await ok(api("POST", `/orgs/${o.orgId}/member-links`, { token: t, body: { memberIds: [b] } }))).links[b]).toBe(links[b]);
+  });
+
+  it("lets a member ask for upad from the link, once at a time, for an admin to approve", async () => {
+    const o = await setupOrg("Ask Mandal");
+    const t = o.admin.token;
+    const kiran = (await ok(api("POST", `/orgs/${o.orgId}/members`, { token: t, body: { name: "Kiran Shah" } })))._id as string;
+    await ok(api("POST", `/orgs/${o.orgId}/cashbook/entries`, { token: t, body: { direction: "in", amount: "10000", date: new Date().toISOString().slice(0, 10), description: "Opening cash", idempotencyKey: uniq("ce") } }));
+    const { token: link } = await ok(api("POST", `/orgs/${o.orgId}/members/${kiran}/link`, { token: t }));
+    const ask = (amount: string) => api("POST", `/public/member-hisab/${link}/upad-request`, { body: { amount, purpose: "School fees", idempotencyKey: uniq("ur") } });
+
+    // a Mandal that doesn't take requests online
+    await ok(api("PATCH", `/orgs/${o.orgId}`, { token: t, body: { settings: { fundLoans: { defaultMonthlyRate: "1", dueDay: 10, allowMemberRequests: false } } } }));
+    expect((await ok(api("GET", `/public/member-hisab/${link}`))).upadRequest.allowed).toBe(false);
+    expect((await ask("2000")).status).toBe(403);
+
+    await ok(api("PATCH", `/orgs/${o.orgId}`, { token: t, body: { settings: { fundLoans: { defaultMonthlyRate: "1", dueDay: 10, allowMemberRequests: true } } } }));
+    expect((await ask("20000")).status).toBe(400); // more than the Mandal has
+    await ok(ask("2000"));
+    expect((await ask("1000")).status).toBe(409); // one at a time
+
+    const view = await ok(api("GET", `/public/member-hisab/${link}`));
+    expect(view.upadRequest).toMatchObject({ allowed: true, latest: { status: "pending", amountPaise: 200_000, purpose: "School fees" } });
+
+    // the admin sees it with the others
+    const list = await ok(api("GET", `/orgs/${o.orgId}/upad-requests`, { token: t }));
+    expect(list.items).toEqual([expect.objectContaining({ amountPaise: 200_000, via: "link", member: expect.objectContaining({ name: "Kiran Shah" }) })]);
+
+    // taken back from the link
+    await ok(api("POST", `/public/member-hisab/${link}/upad-request/cancel`));
+    expect((await ok(api("GET", `/public/member-hisab/${link}`))).upadRequest.latest.status).toBe("cancelled");
+    // a wrong link can't ask
+    expect((await api("POST", `/public/member-hisab/${link.slice(0, -2)}xx/upad-request`, { body: { amount: "100", idempotencyKey: uniq("ur") } })).status).toBe(404);
+  });
 });

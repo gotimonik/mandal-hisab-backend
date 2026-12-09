@@ -1050,7 +1050,8 @@ export interface UpadRequestDoc {
   _id: Id;
   organizationId: Id;
   memberId: Id;
-  requestedBy: Id; // user
+  requestedBy: Id | null; // user; null when asked from the member's private hisab link
+  via?: "link";
   amountPaise: number;
   purpose?: string;
   status: "pending" | "approved" | "rejected" | "cancelled";
@@ -1141,6 +1142,8 @@ export interface PersonalWalletDoc extends Timestamps {
   /** money already in it when the person started */
   openingBalancePaise: number;
   isArchived: boolean;
+  /** a savings goal ("Diwali 2027: ₹50,000 by October"): money moved into this wallet counts towards it */
+  goal?: { targetPaise: number; by?: Date | null } | null;
 }
 
 export type PersonalCategoryKind = "expense" | "income";

@@ -3,7 +3,9 @@ import * as openingImport from "@/services/opening-import.service";
 import * as moneyReset from "@/services/money-reset.service";
 import { membersSheet, myShare } from "@/services/members-sheet.service";
 import { collectDay, collectionSheet, CollectionSheetQuery } from "@/services/collection-sheet.service";
-import { memberLink, revokeMemberLink } from "@/services/member-link.service";
+import { memberLink, memberLinks, revokeMemberLink } from "@/services/member-link.service";
+import { memberInsights } from "@/services/member-insights.service";
+import { meetingSheet, MeetingSheetQuery } from "@/services/meeting-sheet.service";
 import { voiceMatch, VoiceMatchQuery } from "@/services/voice-match.service";
 import * as monthClose from "@/services/month-close.service";
 import { listChanges } from "@/services/changes.service";
@@ -69,6 +71,11 @@ export function registerSavingsRoutes(r: Router) {
   /* ---------------- hisab sheet: every member's savings, upad and dues, to share */
   r.get("/orgs/:orgId/members-sheet", async (req) => membersSheet(await req.org("members.view")));
   /** a member's private read-only hisab link, to send on WhatsApp (?fresh=1: a new link, the old one stops working) */
+  r.post("/orgs/:orgId/member-links", async (req) => {
+    const ctx = await req.org("members.manage", W);
+    const body = await req.body(z.object({ memberIds: z.array(z.string()).max(1000) }));
+    return memberLinks(ctx, body.memberIds.map((id) => parseObjectId(id, "Member")));
+  });
   r.post("/orgs/:orgId/members/:id/link", async (req) => memberLink(await req.org("members.manage", W), parseObjectId(req.params.id, "Member"), req.query.get("fresh") === "1"));
   r.delete("/orgs/:orgId/members/:id/link", async (req) => revokeMemberLink(await req.org("members.manage", W), parseObjectId(req.params.id, "Member")));
   /** corrections everyone in the Mandal can see (reversals, adjustments, waivers, reopened months) */
@@ -81,6 +88,10 @@ export function registerSavingsRoutes(r: Router) {
   r.get("/orgs/:orgId/members-voice-match", async (req) => voiceMatch(await req.org("payments.record"), req.queryAs(VoiceMatchQuery).q));
   /** collection day: what has come in today, by cash / UPI */
   r.get("/orgs/:orgId/collect-day", async (req) => collectDay(await req.org("payments.record")));
+  /** member insights: behind on hapta, upad due, quiet members, top savers, never took upad */
+  r.get("/orgs/:orgId/member-insights", async (req) => memberInsights(await req.org("members.view")));
+  /** meeting day sheet: who paid, upads given, money out, cash in hand, who still owes */
+  r.get("/orgs/:orgId/meeting-sheet", async (req) => meetingSheet(await req.org("payments.view"), req.queryAs(MeetingSheetQuery)));
   /** collection sheet: what each member has to pay in an upcoming month (default next month) */
   r.get("/orgs/:orgId/collection-sheet", async (req) => collectionSheet(await req.org("members.view"), req.queryAs(CollectionSheetQuery)));
   /** the member's own line of the hisab sheet: their share of the Mandal today */

@@ -9,7 +9,7 @@ import { listNotifications, markRead } from "@/services/notification.service";
 import { email, pagination } from "@/validators/common";
 import { parseObjectId } from "@/lib/auth";
 import { publicStats } from "@/services/public-stats.service";
-import { publicMemberHisab } from "@/services/member-link.service";
+import { linkCancelUpadRequest, linkUpadRequest, LinkUpadRequestSchema, publicMemberHisab } from "@/services/member-link.service";
 
 export function registerAuthRoutes(r: Router) {
   r.get("/health", async () => ({ ok: true, time: new Date().toISOString() }));
@@ -17,6 +17,9 @@ export function registerAuthRoutes(r: Router) {
   r.get("/public/stats", async () => publicStats());
   /** a member's own hisab behind the private link the admin sent (no sign-in) */
   r.get("/public/member-hisab/:token", async (req) => publicMemberHisab(req.params.token));
+  /** asking for upad from that link (waits for an admin's approval), and taking it back */
+  r.post("/public/member-hisab/:token/upad-request", async (req) => linkUpadRequest(req.params.token, await req.body(LinkUpadRequestSchema)));
+  r.post("/public/member-hisab/:token/upad-request/cancel", async (req) => linkCancelUpadRequest(req.params.token));
 
   r.post("/auth/register", async (req) => authService.register(await req.body(authService.RegisterSchema), req.ip));
   r.post("/auth/login", async (req) =>

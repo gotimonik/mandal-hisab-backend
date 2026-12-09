@@ -131,7 +131,8 @@ async function loadBook(userId: ObjectId) {
 }
 type Book = Awaited<ReturnType<typeof loadBook>>;
 
-const walletOut = (w: PersonalWalletDoc) => ({ _id: w._id, name: w.name, key: w.key ?? null, kind: w.kind, upiApp: w.kind === "upi" ? (w.upiApp ?? null) : null, isArchived: w.isArchived });
+const goalOut = (g: PersonalWalletDoc["goal"]) => (g ? { targetPaise: g.targetPaise, by: g.by ? formatDateOnly(g.by) : null } : null);
+const walletOut = (w: PersonalWalletDoc) => ({ _id: w._id, name: w.name, key: w.key ?? null, kind: w.kind, upiApp: w.kind === "upi" ? (w.upiApp ?? null) : null, isArchived: w.isArchived, goal: goalOut(w.goal) });
 const categoryOut = (k: PersonalCategoryDoc) => ({ _id: k._id, kind: k.kind, name: k.name, key: k.key ?? null, tone: k.tone, icon: k.icon ?? null, monthlyBudgetPaise: k.monthlyBudgetPaise ?? null, isArchived: k.isArchived });
 
 function entryOut(e: PersonalEntryDoc, book: Book) {
@@ -565,8 +566,11 @@ export async function listWallets(auth: AuthContext) {
 const walletName = z.string().trim().min(1, "Enter a name").max(60);
 /** Which UPI app a "upi" wallet is (PhonePe, GPay …): a label for the icon and for matching screenshots. */
 const upiApp = z.enum(UPI_APPS).nullable();
-export const WalletSchema = z.object({ name: walletName, kind: z.enum(WALLET_KINDS).default("cash"), upiApp: upiApp.optional(), openingBalance: money({ allowZero: true }).default(0), /** made offline on the phone */ id: objectId.optional() });
-export const WalletUpdateSchema = z.object({ name: walletName.optional(), kind: z.enum(WALLET_KINDS).optional(), upiApp: upiApp.optional(), openingBalance: money({ allowZero: true }).optional(), isArchived: z.boolean().optional() });
+/** a savings goal on a wallet: how much, and by when (optional); null takes it off */
+const goal = z.object({ target: money(), by: dateOnly.nullable().optional() }).nullable();
+export const WalletSchema = z.object({ name: walletName, kind: z.enum(WALLET_KINDS).default("cash"), upiApp: upiApp.optional(), openingBalance: money({ allowZero: true }).default(0), goal: goal.optional(), /** made offline on the phone */ id: objectId.optional() });
+export const WalletUpdateSchema = z.object({ name: walletName.optional(), kind: z.enum(WALLET_KINDS).optional(), upiApp: upiApp.optional(), openingBalance: money({ allowZero: true }).optional(), isArchived: z.boolean().optional(), goal: goal.optional() });
+const goalDoc = (g: z.infer<typeof goal> | undefined) => (g ? { targetPaise: g.target, by: g.by ?? null } : null);
 
 const nameTaken = (what: string) => conflict(`You already have a ${what} with this name`);
 
@@ -574,7 +578,7 @@ export async function createWallet(auth: AuthContext, input: z.infer<typeof Wall
   await ensureSetup(auth);
   const c = await cols();
   const now = new Date();
-  const doc: PersonalWalletDoc = { _id: input.id ?? new ObjectId(), userId: own(auth), name: input.name, kind: input.kind, ...(input.kind === "upi" && input.upiApp ? { upiApp: input.upiApp } : {}), openingBalancePaise: input.openingBalance, isArchived: false, createdAt: now, updatedAt: now };
+  const doc: PersonalWalletDoc = { _id: input.id ?? new ObjectId(), userId: own(auth), name: input.name, kind: input.kind, ...(input.kind === "upi" && input.upiApp ? { upiApp: input.upiApp } : {}), openingBalancePaise: input.openingBalance, isArchived: false, ...(input.goal ? { goal: goalDoc(input.goal) } : {}), createdAt: now, updatedAt: now };
   try {
     await c.personalWallets.insertOne(doc);
   } catch (e) {
@@ -613,6 +617,10 @@ export async function updateWallet(auth: AuthContext, id: ObjectId, input: z.inf
   }
   if (input.openingBalance !== undefined) set.openingBalancePaise = input.openingBalance;
   if (input.isArchived !== undefined) set.isArchived = input.isArchived;
+  if (input.goal !== undefined) {
+    if (input.goal) set.goal = goalDoc(input.goal);
+    else unset.goal = "";
+  }
   try {
     await c.personalWallets.updateOne({ _id: id, userId }, Object.keys(unset).length ? { $set: set, $unset: unset } : { $set: set });
   } catch (e) {
