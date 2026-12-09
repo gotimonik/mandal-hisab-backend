@@ -6,7 +6,7 @@ import { cols } from "@/lib/collections";
 import { withTransaction } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { badRequest, conflict, isDuplicateKeyError, notFound } from "@/lib/errors";
-import { parseDateOnly, todayIn } from "@/lib/dates";
+import { formatIndianDate, parseDateOnly, todayIn } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
 import type { FundLoanDoc, FundLoanDueDoc, FundLoanPaymentDoc, OrganizationDoc } from "@/types/models";
 import { dateOnly, idempotencyKey, money, optText, rateString } from "@/validators/common";
@@ -20,6 +20,7 @@ import { cancelReceiptFor, issueReceipt } from "./receipt.service";
 import { notifyMember, notifyOrgMembers } from "./notification.service";
 import { installmentStatus, makeInstallmentPlan, planForRunningUpad } from "./upad-installments";
 import { copy } from "./notification-copy";
+import { daysInterestFor, isByDays, lastDuePeriod, mandalCalendar, type CycleCalendar } from "./upad-cycle";
 
 /**
  * Upad (ઉપાડ): loans from the Mandal fund.
@@ -32,6 +33,9 @@ import { copy } from "./notification-copy";
  *    interest on interest.
  *  - The principal can be returned in part or in full at any time; interest from the next
  *    month is on what is left.
+ *  - Mandal setting "by days" (upad-cycle.ts): interest follows the Mandal's own cycle (e.g.
+ *    20th → 19th) and is charged by the day, so the part cycle the upad is given in, and the
+ *    days after a repayment, are counted exactly. Fixed on each upad when it is given.
  *  - When interest is received it is shared among all members in proportion to their savings
  *    balances (member-savings Mandals), so the fund grows from ₹5,000 to ₹5,300. In Mandals
  *    that treat hapta as income, it is Mandal interest income instead.
@@ -49,7 +53,9 @@ const prevMonth = (m: string) => {
   const [y, mo] = m.split("-").map(Number);
   return new Date(Date.UTC(y, mo - 2, 1)).toISOString().slice(0, 7);
 };
-function dueDateFor(org: Pick<OrganizationDoc, "settings">, period: string) {
+function dueDateFor(org: Pick<OrganizationDoc, "settings">, period: string, cal?: CycleCalendar | null) {
+  // by days: due on the hapta due date that ends the cycle
+  if (cal) return cal.end(period);
   const day = Math.min(28, Math.max(1, org.settings.fundLoans?.dueDay ?? 10));
   return parseDateOnly(`${period}-${String(day).padStart(2, "0")}`);
 }
@@ -68,23 +74,40 @@ export async function refreshDuesFor(org: Pick<OrganizationDoc, "_id" | "setting
   const live = loans.filter((l) => l.status !== "cancelled");
   if (live.length === 0) return;
   const c = await cols();
-  const current = monthOf(todayIn(org.settings.timezone));
+  const today = todayIn(org.settings.timezone);
+  const current = monthOf(today);
   const ids = live.map((l) => l._id);
   const [existing, payments] = await Promise.all([
-    c.fundLoanDues.find({ organizationId: org._id, loanId: { $in: ids } }, { session, projection: { loanId: 1, period: 1, paidPaise: 1, interestPaise: 1, principalBasisPaise: 1 } }).toArray(),
+    c.fundLoanDues.find({ organizationId: org._id, loanId: { $in: ids } }, { session, projection: { loanId: 1, period: 1, paidPaise: 1, interestPaise: 1, principalBasisPaise: 1, days: 1 } }).toArray(),
     c.fundLoanPayments.find({ organizationId: org._id, loanId: { $in: ids }, status: "valid", principalPaise: { $gt: 0 } }, { session, projection: { loanId: 1, date: 1, principalPaise: 1 } }).toArray(),
   ]);
   const now = new Date();
   const ops: AnyBulkWriteOperation<FundLoanDueDoc>[] = [];
+  const calendar = live.some(isByDays) ? await mandalCalendar(org, session) : null;
   for (const loan of live) {
     const key = loan._id.toHexString();
     const byPeriod = new Map(existing.filter((d) => d.loanId.toHexString() === key).map((d) => [d.period, d]));
     const repaid = payments.filter((p) => p.loanId.toHexString() === key);
     /** principal still outstanding at the end of `asOf` (inclusive) */
     const outstandingAt = (asOf: Date) => (asOf < loan.date ? 0 : loan.principalPaise - repaid.filter((p) => p.date <= asOf).reduce((t, p) => t + p.principalPaise, 0));
-    for (let p = loan.firstInterestMonth; p <= current; p = nextMonth(p)) {
-      const basis = outstandingAt(lastOfMonth(prevMonth(p)));
-      const interest = rateInterest(basis, loan.monthlyRate);
+    const byDays = isByDays(loan) ? calendar : null;
+    // by days: the cycles that have ended (their interest is final), see upad-cycle.ts
+    const upTo = byDays !== null ? lastDuePeriod(loan, byDays, today, repaid) : current;
+    // a due beyond that (e.g. after a full repayment was reversed) goes until its cycle ends
+    for (const d of byPeriod.values()) if (d.period > upTo && d.paidPaise === 0) ops.push({ deleteOne: { filter: { _id: d._id, paidPaise: 0 } } });
+    for (let p = loan.firstInterestMonth; p <= upTo; p = nextMonth(p)) {
+      let basis: number;
+      let interest: number;
+      let part: { days: number; cycleDays: number } | null = null;
+      if (byDays !== null) {
+        const r = daysInterestFor(loan, byDays, p, repaid);
+        basis = r.basisPaise;
+        interest = r.interestPaise;
+        if (r.days < r.cycleDays) part = { days: r.days, cycleDays: r.cycleDays };
+      } else {
+        basis = outstandingAt(lastOfMonth(prevMonth(p)));
+        interest = rateInterest(basis, loan.monthlyRate);
+      }
       const due = byPeriod.get(p);
       if (!due) {
         if (interest <= 0) continue;
@@ -92,13 +115,13 @@ export async function refreshDuesFor(org: Pick<OrganizationDoc, "_id" | "setting
         ops.push({
           updateOne: {
             filter: { organizationId: org._id, loanId: loan._id, period: p },
-            update: { $setOnInsert: { _id: new ObjectId(), organizationId: org._id, loanId: loan._id, memberId: loan.memberId, period: p, dueDate: dueDateFor(org, p), principalBasisPaise: basis, monthlyRate: loan.monthlyRate, interestPaise: interest, paidPaise: 0, createdAt: now, updatedAt: now } },
+            update: { $setOnInsert: { _id: new ObjectId(), organizationId: org._id, loanId: loan._id, memberId: loan.memberId, period: p, dueDate: dueDateFor(org, p, byDays), principalBasisPaise: basis, ...(part ?? {}), monthlyRate: loan.monthlyRate, interestPaise: interest, paidPaise: 0, createdAt: now, updatedAt: now } },
             upsert: true,
           },
         });
-      } else if (due.paidPaise === 0 && (due.interestPaise !== interest || due.principalBasisPaise !== basis)) {
+      } else if (due.paidPaise === 0 && (due.interestPaise !== interest || due.principalBasisPaise !== basis || (due.days ?? null) !== (part?.days ?? null))) {
         if (interest <= 0) ops.push({ deleteOne: { filter: { _id: due._id, paidPaise: 0 } } });
-        else ops.push({ updateOne: { filter: { _id: due._id, paidPaise: 0 }, update: { $set: { principalBasisPaise: basis, interestPaise: interest, monthlyRate: loan.monthlyRate, updatedAt: now } } } });
+        else ops.push({ updateOne: { filter: { _id: due._id, paidPaise: 0 }, update: part ? { $set: { principalBasisPaise: basis, interestPaise: interest, monthlyRate: loan.monthlyRate, ...part, updatedAt: now } } : { $set: { principalBasisPaise: basis, interestPaise: interest, monthlyRate: loan.monthlyRate, updatedAt: now }, $unset: { days: "", cycleDays: "" } } } });
       }
     }
   }
@@ -167,8 +190,11 @@ export async function giveFundLoan(ctx: OrgContext, input: z.infer<typeof GiveLo
       if (cashBal < input.amount) throw badRequest(`${account.name} has only ${formatMoney(cashBal, ctx.org.settings.currency)} — the Mandal can't give more cash than it holds`);
       const id = new ObjectId();
       const number = await fyNumber(ctx.org, "UPAD", input.date, session);
-      const firstInterestMonth = nextMonth(monthOf(input.date));
-      const plan = makeInstallmentPlan(input.amount, ctx.org.settings.fundLoans.installments, checkStartMonth(input.installmentStartMonth ?? firstInterestMonth, firstInterestMonth));
+      // by days: interest from the cycle it is given in (the part cycle is charged for its days)
+      const cal = ctx.org.settings.fundLoans.interestBy === "days" ? await mandalCalendar(ctx.org, session) : null;
+      const monthAfter = nextMonth(monthOf(input.date));
+      const firstInterestMonth = cal ? cal.periodOf(input.date) : monthAfter;
+      const plan = makeInstallmentPlan(input.amount, ctx.org.settings.fundLoans.installments, checkStartMonth(input.installmentStartMonth ?? monthAfter, monthAfter));
       const txn = await postTransaction(
         {
           org: ctx.org,
@@ -197,6 +223,7 @@ export async function giveFundLoan(ctx: OrgContext, input: z.infer<typeof GiveLo
         monthlyRate: rate,
         date: input.date,
         firstInterestMonth,
+        ...(cal ? { interestBy: "days" as const } : {}),
         installmentPlan: plan,
         accountId: account._id,
         note: input.note,
@@ -450,8 +477,15 @@ export async function receiveFundLoanPayment(ctx: OrgContext, loanId: ObjectId, 
 
       // principal returned
       if (input.principalAmount > 0) {
-        const paidLater = await c.fundLoanDues.findOne({ organizationId: ctx.orgId, loanId: loan._id, period: { $gt: monthOf(input.date) }, paidPaise: { $gt: 0 } }, { session });
-        if (paidLater) throw badRequest(`Interest for ${paidLater.period} has already been paid on the old amount — record the upad repayment with a date in ${paidLater.period} or later`);
+        // the months whose interest this repayment lowers must not be paid yet (whole months: from
+        // next month; by days: from the cycle the repayment falls in)
+        const cal = isByDays(loan) ? await mandalCalendar(ctx.org, session) : null;
+        const affected = cal ? { $gte: cal.periodOf(input.date) } : { $gt: monthOf(input.date) };
+        const paidLater = await c.fundLoanDues.findOne({ organizationId: ctx.orgId, loanId: loan._id, period: affected, paidPaise: { $gt: 0 } }, { session });
+        if (paidLater) {
+          const from = cal ? `on ${formatIndianDate(cal.end(paidLater.period))} or later` : `in ${paidLater.period} or later`;
+          throw badRequest(`Interest for ${paidLater.period} has already been paid on the old amount — record the upad repayment with a date ${from}`);
+        }
         const r = await c.fundLoans.updateOne(
           { _id: loan._id, status: "active", outstandingPaise: { $gte: input.principalAmount } },
           { $inc: { outstandingPaise: -input.principalAmount }, $set: { updatedAt: new Date() } },
@@ -658,6 +692,8 @@ type LoanSummary = FundLoanDoc & {
   unpaidMonths: string[];
   interestPaidPaise: number;
   nextInterestPaise: number;
+  /** by-days upads: the meeting the next interest is due at */
+  nextDueDate?: Date;
   /** the borrower's upad advance (shared by all their upads) */
   memberAdvancePaise: number;
   /** compulsory installments (Mandals with fixed installments), null otherwise */
@@ -668,10 +704,21 @@ async function summarize(org: Pick<OrganizationDoc, "_id" | "settings">, loans: 
   const c = await cols();
   const orgId = org._id;
   const ids = loans.map((l) => l._id);
-  const [dues, members] = await Promise.all([
+  const byDaysIds = loans.filter((l) => isByDays(l) && l.status === "active").map((l) => l._id);
+  const [dues, members, repayments] = await Promise.all([
     c.fundLoanDues.find({ organizationId: orgId, loanId: { $in: ids } }).sort({ period: 1 }).toArray(),
     c.members.find({ _id: { $in: loans.map((l) => l.memberId) } }, { projection: { name: 1, membershipNumber: 1, upadAdvancePaise: 1 } }).toArray(),
+    byDaysIds.length ? c.fundLoanPayments.find({ organizationId: orgId, loanId: { $in: byDaysIds }, status: "valid", principalPaise: { $gt: 0 } }, { projection: { loanId: 1, date: 1, principalPaise: 1 } }).toArray() : Promise.resolve([]),
   ]);
+  const today = todayIn(org.settings.timezone);
+  const cal = byDaysIds.length ? await mandalCalendar(org) : null;
+  /** the interest that falls due next: by days, the cycle running today (a part cycle if given in it) */
+  const nextInterest = (l: FundLoanDoc) => {
+    if (l.status !== "active") return 0;
+    if (!isByDays(l) || !cal) return rateInterest(l.outstandingPaise, l.monthlyRate);
+    if (l.outstandingPaise === 0) return 0;
+    return daysInterestFor(l, cal, cal.periodOf(today), repayments.filter((r) => r.loanId.equals(l._id))).interestPaise;
+  };
   return loans.map((l) => {
     const m = members.find((x) => x._id.equals(l.memberId));
     const ld = dues.filter((d) => d.loanId.equals(l._id));
@@ -682,7 +729,8 @@ async function summarize(org: Pick<OrganizationDoc, "_id" | "settings">, loans: 
       interestDuePaise: unpaid.reduce((s, d) => s + d.interestPaise - d.paidPaise, 0),
       unpaidMonths: unpaid.map((d) => d.period),
       interestPaidPaise: ld.reduce((s, d) => s + d.paidPaise, 0),
-      nextInterestPaise: l.status === "active" ? rateInterest(l.outstandingPaise, l.monthlyRate) : 0,
+      nextInterestPaise: nextInterest(l),
+      ...(cal && isByDays(l) && l.status === "active" ? { nextDueDate: cal.end(cal.periodOf(today)) } : {}),
       memberAdvancePaise: m?.upadAdvancePaise ?? 0,
       installment: installmentNow(org, l),
     };
@@ -713,6 +761,8 @@ export async function listFundLoans(ctx: OrgContext, q: z.infer<typeof FundLoanL
     },
     defaultMonthlyRate: ctx.org.settings.fundLoans.defaultMonthlyRate,
     installments: ctx.org.settings.fundLoans.installments,
+    /** new upad interest by the day on the Mandal's cycle: its hapta due days by month; null = whole months */
+    interestCycle: ctx.org.settings.fundLoans.interestBy === "days" ? (await mandalCalendar(ctx.org)).toJSON() : null,
   };
 }
 

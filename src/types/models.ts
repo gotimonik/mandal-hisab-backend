@@ -143,6 +143,15 @@ export interface OrganizationSettings {
     defaultMonthlyRate: string;
     dueDay: number;
     allowMemberRequests: boolean;
+    /**
+     * How upad interest is counted (fixed on each upad when given):
+     *  - month (default): whole calendar months — the month given is free, then monthly rate % on
+     *    what was outstanding at the end of the previous month
+     *  - days: by the day, on the Mandal's own cycle — from each month's hapta due date to the
+     *    next (no monthly hapta: the upad interest due day); the part cycle it is given in and
+     *    part cycles after a repayment are charged for their days (upad-cycle.ts)
+     */
+    interestBy?: "month" | "days";
     /** When on, every new upad must be returned in `count` equal monthly installments (with the interest). */
     installments: { enabled: boolean; count: number; /** only upad of more than this (paise); 0 = every upad */ minAmountPaise: number };
   };
@@ -917,7 +926,9 @@ export interface FundLoanDoc {
   outstandingPaise: number; // principal still to be returned
   monthlyRate: string; // % per month, e.g. "10"
   date: Date; // given on
-  firstInterestMonth: string; // YYYY-MM (month after `date`)
+  firstInterestMonth: string; // YYYY-MM (month after `date`; by days: the cycle `date` falls in)
+  /** "days": interest by the day on the Mandal's cycle of hapta due dates (upad-cycle.ts). Absent = whole months. */
+  interestBy?: "days";
   /** Compulsory monthly installments, fixed when the upad is given (absent = return any time). */
   installmentPlan?: UpadInstallmentPlan | null;
   accountId: Id;
@@ -952,7 +963,10 @@ export interface FundLoanDueDoc {
   memberId: Id;
   period: string; // YYYY-MM
   dueDate: Date;
-  principalBasisPaise: number; // outstanding at the end of the previous month
+  principalBasisPaise: number; // outstanding at the end of the previous month (by days: on the first day charged)
+  /** by-days upads: days charged out of the cycle's days (only stored for a part cycle) */
+  days?: number;
+  cycleDays?: number;
   monthlyRate: string;
   interestPaise: number;
   paidPaise: number;

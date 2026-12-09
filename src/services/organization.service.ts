@@ -134,6 +134,8 @@ export const UpdateOrgSchema = z.object({
         dueDay: z.number().int().min(1).max(28),
         allowMemberRequests: z.boolean().default(true),
         /** Absent (older app versions) = keep what is saved. */
+        interestBy: z.enum(["month", "days"]).optional(),
+        /** Absent (older app versions) = keep what is saved. */
         installments: z
           .object({
             enabled: z.boolean(),
@@ -537,7 +539,14 @@ export async function updateOrganization(ctx: OrgContext, input: z.infer<typeof 
       }
     }
     const { paymentMethods: _ignored, ...saved } = settings;
-    if (saved.fundLoans && !saved.fundLoans.installments) saved.fundLoans = { ...saved.fundLoans, installments: ctx.org.settings.fundLoans.installments };
+    if (saved.fundLoans) {
+      const was = ctx.org.settings.fundLoans;
+      saved.fundLoans = {
+        ...saved.fundLoans,
+        installments: saved.fundLoans.installments ?? was.installments,
+        interestBy: saved.fundLoans.interestBy ?? was.interestBy ?? "month",
+      };
+    }
     for (const [k, v] of Object.entries(saved)) if (v !== undefined) $set[`settings.${k}`] = v;
   }
   const after = await c.organizations.findOneAndUpdate({ _id: ctx.orgId }, { $set }, { returnDocument: "after" });

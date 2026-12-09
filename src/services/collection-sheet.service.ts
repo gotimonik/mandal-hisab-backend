@@ -8,6 +8,7 @@ import { refreshFundLoanDues } from "./fund-loan.service";
 import { rateInterest } from "./member-interest.service";
 import { firstOfMonth, lastOfMonth, month, monthOf } from "./monthly.service";
 import { installmentStatus } from "./upad-installments";
+import { daysInterestFor, isByDays, lastDuePeriod, mandalCalendar } from "./upad-cycle";
 
 /**
  * The collection sheet: for an upcoming month (default next month), what each active member
@@ -89,6 +90,12 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
       .find({ organizationId: ctx.orgId, $expr: { $lt: ["$paidPaise", "$interestPaise"] } }, { projection: { memberId: 1, loanId: 1, period: 1, interestPaise: 1, paidPaise: 1 } })
       .toArray(),
   ]);
+  // by-days upads: their repayments, for the part cycles (upad-cycle.ts)
+  const byDaysIds = loans.filter((l) => isByDays(l)).map((l) => l._id);
+  const calendar = byDaysIds.length ? await mandalCalendar(ctx.org) : null;
+  const repayments = byDaysIds.length
+    ? await c.fundLoanPayments.find({ organizationId: ctx.orgId, loanId: { $in: byDaysIds }, status: "valid", principalPaise: { $gt: 0 } }, { projection: { loanId: 1, date: 1, principalPaise: 1 } }).toArray()
+    : [];
 
   type Acc = {
     hapta: number;
@@ -142,12 +149,19 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
       a.installment += st.thisMonthPaise;
       a.installmentEarlier += st.overduePaise;
     }
-    const start = [nextMonth(current), loan.firstInterestMonth].sort().at(-1)!;
+    // dues exist up to this month (by days: up to the last cycle that has ended, see refreshDuesFor)
+    const byDays = isByDays(loan) ? calendar : null;
+    const repaid = byDays ? repayments.filter((r) => r.loanId.equals(loan._id)) : [];
+    const lastDue = byDays ? lastDuePeriod(loan, byDays, today, repaid) : current;
+    const running = byDays ? byDays.periodOf(today) : null;
+    const start = [nextMonth(lastDue), loan.firstInterestMonth].sort().at(-1)!;
     for (const p of start <= target ? monthsBetween(start, target) : []) {
       // owed at the end of the month before: today's balance less the installments due before then
       const before = prevMonth(p);
       const planned = st ? st.rows.filter((r) => r.period <= before).reduce((s, r) => s + r.amountPaise - r.paidPaise, 0) : 0;
-      const interest = rateInterest(Math.max(0, loan.outstandingPaise - planned), loan.monthlyRate);
+      // by days, the cycle running today: its days so far as they stand (a part cycle if given in it)
+      const interest =
+        byDays && running !== null && p <= running ? daysInterestFor(loan, byDays, p, repaid).interestPaise : rateInterest(Math.max(0, loan.outstandingPaise - planned), loan.monthlyRate);
       if (interest > 0) a.projectedInterest.set(p, (a.projectedInterest.get(p) ?? 0) + interest);
     }
   }
