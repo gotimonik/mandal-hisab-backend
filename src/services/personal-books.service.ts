@@ -29,6 +29,7 @@ export const BookCreateSchema = BookSchema.extend({
   starter: z.object({ wallets: z.record(z.string(), z.string().regex(/^[a-f0-9]{24}$/).transform((v) => new ObjectId(v))), categories: z.record(z.string(), z.string().regex(/^[a-f0-9]{24}$/).transform((v) => new ObjectId(v))) }).optional(),
 });
 export const BookDeleteSchema = z.object({ confirmName: z.string().trim() });
+export const BookResetSchema = z.object({ confirmName: z.string().trim() });
 
 const mainName = (u: UserDoc) => u.personalBookName?.trim() || MAIN_BOOK_NAME;
 
@@ -145,6 +146,54 @@ export async function renameBook(auth: AuthContext, id: ObjectId, input: z.infer
   return { book: { _id: id, name: input.name, isMain: false } };
 }
 
+/** The bills kept with a book's entries: their files are removed and the records marked deleted. */
+async function dropBookBills(bookId: ObjectId, me: ObjectId) {
+  const c = await cols();
+  const withBills = await c.personalEntries.find({ userId: bookId, "bill.billId": { $exists: true } }, { projection: { bill: 1 } }).toArray();
+  const billIds = withBills.map((e) => e.bill!.billId);
+  if (!billIds.length) return;
+  const bills = await c.personalBills.find({ _id: { $in: billIds }, userId: me }, { projection: { url: 1 } }).toArray();
+  const s = storage();
+  for (const b of bills) if (b.url && s) await s.del(b.url).catch((e) => console.warn("[books] could not delete bill", b._id.toHexString(), e));
+  await c.personalBills.updateMany({ _id: { $in: billIds }, userId: me }, { $set: { url: null, entryId: null, deletedAt: new Date(), updatedAt: new Date() } });
+}
+
+/**
+ * Start a book afresh (the main book too): every entry (and its bill), udhar khata, household
+ * hisab, occasion and reminder is deleted, and each wallet starts again from ₹0. The wallets,
+ * categories, budgets and defaults are kept, so the person can carry on straight away — setting
+ * today's balance in each wallet if they like. Phones drop the old entries at their next sync.
+ */
+export async function resetBook(auth: AuthContext, id: ObjectId, input: z.infer<typeof BookResetSchema>) {
+  const c = await cols();
+  const me = realUserId(auth);
+  let name: string;
+  if (id.equals(me)) {
+    const user = await c.users.findOne({ _id: me }, { projection: { personalBookName: 1 } });
+    name = user?.personalBookName?.trim() || MAIN_BOOK_NAME;
+  } else {
+    const book = await c.personalBooks.findOne({ _id: id, userId: me }, { projection: { name: 1 } });
+    if (!book) throw notFound("Book");
+    name = book.name.trim();
+  }
+  if (input.confirmName.toLocaleLowerCase() !== name.toLocaleLowerCase()) throw badRequest("Type the book's name to start it afresh");
+  await dropBookBills(id, me);
+  const now = new Date();
+  const [entries, udhar, household, occasions, reminders, wallets] = await Promise.all([
+    c.personalEntries.deleteMany({ userId: id }),
+    c.personalUdhar.deleteMany({ userId: id }),
+    c.personalHousehold.deleteMany({ userId: id }),
+    c.personalOccasions.deleteMany({ userId: id }),
+    c.personalReminders.deleteMany({ userId: id }),
+    c.personalWallets.updateMany({ userId: id }, { $set: { openingBalancePaise: 0, updatedAt: now } }),
+  ]);
+  return {
+    reset: true,
+    removed: { entries: entries.deletedCount, udhar: udhar.deletedCount, household: household.deletedCount, occasions: occasions.deletedCount, reminders: reminders.deletedCount },
+    walletsZeroed: wallets.modifiedCount,
+  };
+}
+
 /** Delete an extra book and everything in it (its bills' files too). The main book can't be deleted. */
 export async function deleteBook(auth: AuthContext, id: ObjectId, input: z.infer<typeof BookDeleteSchema>) {
   const c = await cols();
@@ -153,15 +202,7 @@ export async function deleteBook(auth: AuthContext, id: ObjectId, input: z.infer
   const book = await c.personalBooks.findOne({ _id: id, userId: me });
   if (!book) throw notFound("Book");
   if (input.confirmName.toLocaleLowerCase() !== book.name.trim().toLocaleLowerCase()) throw badRequest("Type the book's name to delete it");
-  // bills kept with this book's entries: remove their files
-  const withBills = await c.personalEntries.find({ userId: id, "bill.billId": { $exists: true } }, { projection: { bill: 1 } }).toArray();
-  const billIds = withBills.map((e) => e.bill!.billId);
-  if (billIds.length) {
-    const bills = await c.personalBills.find({ _id: { $in: billIds }, userId: me }, { projection: { url: 1 } }).toArray();
-    const s = storage();
-    for (const b of bills) if (b.url && s) await s.del(b.url).catch((e) => console.warn("[books] could not delete bill", b._id.toHexString(), e));
-    await c.personalBills.updateMany({ _id: { $in: billIds }, userId: me }, { $set: { url: null, entryId: null, deletedAt: new Date(), updatedAt: new Date() } });
-  }
+  await dropBookBills(id, me);
   const [, entries, wallets, categories, reminders] = await Promise.all([
     c.personalHousehold.deleteMany({ userId: id }).then(() => c.personalUdhar.deleteMany({ userId: id })).then(() => c.personalOccasions.deleteMany({ userId: id })).then(() => null),
     c.personalEntries.deleteMany({ userId: id }),

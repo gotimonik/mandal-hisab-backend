@@ -30,6 +30,8 @@ export function registerPersonalRoutes(r: Router) {
   r.post(`${base}/books`, async (req) => books.createBook(await pauth(req), await req.body(books.BookCreateSchema)));
   r.patch(`${base}/books/:id`, async (req) => books.renameBook(await pauth(req), parseObjectId(req.params.id, "Book"), await req.body(books.BookSchema)));
   r.delete(`${base}/books/:id`, async (req) => books.deleteBook(await pauth(req), parseObjectId(req.params.id, "Book"), await req.body(books.BookDeleteSchema)));
+  // start a book afresh: its entries, udhar, household, occasions and reminders go; wallets, categories and budgets stay
+  r.post(`${base}/books/:id/reset`, async (req) => books.resetBook(await pauth(req), parseObjectId(req.params.id, "Book"), await req.body(books.BookResetSchema)));
 
   // the phone's offline copy of the book (see personal-sync.service)
   r.get(`${base}/sync`, async (req) => sync.pull(await pauth(req), req.queryAs(sync.SyncQuery)));

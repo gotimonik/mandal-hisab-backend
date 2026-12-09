@@ -174,3 +174,31 @@ describe("Personal Hisab books", () => {
     expect((await inBook(null, "POST", "/me/personal/books", { body: { name: "One too many" } })).status).toBe(400);
   });
 });
+
+describe("starting a book afresh", () => {
+  it("clears entries and starting balances, keeps wallets and categories, and asks for the book's name", async () => {
+    const me = await registerAndLogin("Fresh Start");
+    const stranger = await registerAndLogin("Stranger");
+    const wallets = async () => (await ok(api("GET", "/me/personal/wallets", { token: me.token }))).wallets;
+    const cash = (await wallets())[0];
+    await ok(api("PATCH", `/me/personal/wallets/${cash._id}`, { token: me.token, body: { openingBalance: "5000" } }));
+    const cat = (await ok(api("GET", "/me/personal/categories", { token: me.token }))).categories.find((k: any) => k.kind === "expense");
+    for (const amount of ["120", "80"]) await ok(api("POST", "/me/personal/entries", { token: me.token, body: { type: "expense", amount, date: today(), walletId: cash._id, categoryId: cat._id, idempotencyKey: uniq("pe") } }));
+    const before = await ok(api("GET", "/me/personal/sync", { token: me.token }));
+    expect(before.entries).toHaveLength(2);
+
+    // the main book is called "Personal"; the name must be typed, and nobody else can reset it
+    expect((await api("POST", `/me/personal/books/${me.userId}/reset`, { token: me.token, body: { confirmName: "Office" } })).status).toBe(400);
+    expect((await api("POST", `/me/personal/books/${me.userId}/reset`, { token: stranger.token, body: { confirmName: "Personal" } })).status).toBe(404);
+
+    const r = await ok(api("POST", `/me/personal/books/${me.userId}/reset`, { token: me.token, body: { confirmName: "personal" } }));
+    expect(r).toMatchObject({ reset: true, removed: { entries: 2 } });
+    const after = await ok(api("GET", "/me/personal/sync", { token: me.token }));
+    expect(after.entries).toHaveLength(0);
+    expect(after.ids ?? []).toHaveLength(0);
+    const w = await wallets();
+    expect(w.length).toBe((before.wallets as unknown[]).length);
+    expect(w.find((x: any) => x._id === cash._id)).toMatchObject({ openingBalancePaise: 0, balancePaise: 0 });
+    expect((await ok(api("GET", "/me/personal/categories", { token: me.token }))).categories.length).toBe((before.categories as unknown[]).length);
+  });
+});
