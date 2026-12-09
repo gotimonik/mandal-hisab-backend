@@ -1259,6 +1259,30 @@ export type ReminderRepeat = "once" | "weekly" | "monthly" | "yearly";
  * Personal Hisab: "pay house rent to the owner on the 5th" — a push just before the time the
  * person picked. Belongs to one user only, like the rest of Personal Hisab.
  */
+/** Household hisab: milk, newspaper, maid, water … taken day by day, paid once a month (see lib/household). */
+export interface PersonalHouseholdDoc extends Timestamps {
+  _id: Id;
+  /** the book (main book = the person's own id) */
+  userId: Id;
+  name: string;
+  kind: "milk" | "newspaper" | "maid" | "water" | "other";
+  unit: "litre" | "packet" | "paper" | "can" | "visit" | "piece";
+  pricing: "unit" | "month";
+  qty: number;
+  ratePaise: number;
+  cutPerLeavePaise: number;
+  offDays: number[];
+  /** calendar day (UTC midnight) counting starts */
+  startDate: Date;
+  /** days that differ from usual: "YYYY-MM-DD" → quantity */
+  days: Record<string, number>;
+  /** months paid: "YYYY-MM" → the spending entry made for it */
+  paid: Record<string, { entryId: Id; amountPaise: number; date: Date }>;
+  categoryId: Id | null;
+  walletId: Id | null;
+  isArchived: boolean;
+}
+
 export interface PersonalReminderDoc extends Timestamps {
   _id: Id;
   userId: Id;

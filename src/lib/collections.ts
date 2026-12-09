@@ -40,6 +40,7 @@ import type {
   PersonalCategoryDoc,
   PersonalEntryDoc,
   PersonalReminderDoc,
+  PersonalHouseholdDoc,
   PersonalBillDoc,
   PersonalBookDoc,
 } from "@/types/models";
@@ -85,6 +86,7 @@ export interface Collections {
   personalCategories: Collection<PersonalCategoryDoc>;
   personalEntries: Collection<PersonalEntryDoc>;
   personalReminders: Collection<PersonalReminderDoc>;
+  personalHousehold: Collection<PersonalHouseholdDoc>;
   personalBills: Collection<PersonalBillDoc>;
   personalBooks: Collection<PersonalBookDoc>;
 }
@@ -130,6 +132,7 @@ export const COLLECTION_NAMES: (keyof Collections)[] = [
   "personalCategories",
   "personalEntries",
   "personalReminders",
+  "personalHousehold",
   "personalBills",
   "personalBooks",
 ];
@@ -293,6 +296,7 @@ async function createIndexes() {
     // the phone's offline copy asks for what changed since its last sync
     c.personalEntries.createIndex({ userId: 1, updatedAt: 1 }),
     c.personalReminders.createIndex({ userId: 1, isActive: 1, remindAt: 1 }),
+    c.personalHousehold.createIndex({ userId: 1, createdAt: 1 }),
     c.personalBills.createIndex({ userId: 1, month: 1 }),
     c.personalBooks.createIndex({ userId: 1, createdAt: 1 }),
     // the daily clean-up: scanned bills never saved with an entry

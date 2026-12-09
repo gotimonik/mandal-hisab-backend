@@ -4,6 +4,7 @@ import { parseObjectId } from "@/lib/auth";
 import { toCsv } from "@/lib/csv";
 import * as p from "@/services/personal.service";
 import * as rem from "@/services/personal-reminders.service";
+import * as hh from "@/services/personal-household.service";
 import * as ms from "@/services/personal-mandal.service";
 import * as bills from "@/services/personal-bills.service";
 import * as books from "@/services/personal-books.service";
@@ -71,6 +72,14 @@ export function registerPersonalRoutes(r: Router) {
   r.post(`${base}/reminders/:id/paid`, async (req) => rem.markPaid(await pauth(req), parseObjectId(req.params.id, "Reminder"), await req.body(rem.PaidSchema)));
   r.post(`${base}/reminders/:id/later`, async (req) => rem.remindLater(await pauth(req), parseObjectId(req.params.id, "Reminder"), await req.body(rem.LaterSchema)));
   r.post(`${base}/reminders/:id/skip`, async (req) => rem.skipReminder(await pauth(req), parseObjectId(req.params.id, "Reminder")));
+
+  // household hisab: milk, newspaper, maid … day by day, paid monthly
+  r.get(`${base}/household`, async (req) => hh.listHousehold(await pauth(req)));
+  r.post(`${base}/household`, async (req) => hh.createHousehold(await pauth(req), await req.body(hh.HouseholdSchema)));
+  r.patch(`${base}/household/:id`, async (req) => hh.updateHousehold(await pauth(req), parseObjectId(req.params.id, "Household item"), await req.body(hh.HouseholdUpdateSchema)));
+  r.delete(`${base}/household/:id`, async (req) => hh.deleteHousehold(await pauth(req), parseObjectId(req.params.id, "Household item")));
+  r.post(`${base}/household/:id/days`, async (req) => hh.setDays(await pauth(req), parseObjectId(req.params.id, "Household item"), await req.body(hh.DaysSchema)));
+  r.post(`${base}/household/:id/pay`, async (req) => hh.payMonth(await pauth(req), parseObjectId(req.params.id, "Household item"), await req.body(hh.PaySchema)));
 
   r.get(`${base}/mandal-sync`, async (req) => ms.getMandalSync(await pauth(req)));
   r.patch(`${base}/mandal-sync`, async (req) => ms.updateMandalSync(await pauth(req), await req.body(ms.MandalSyncSchema)));

@@ -104,6 +104,7 @@ export async function deleteAccount(auth: AuthContext, _input: z.infer<typeof De
     c.personalWallets.deleteMany({ userId }),
     c.personalCategories.deleteMany({ userId }),
     c.personalReminders.deleteMany({ userId }),
+    c.personalHousehold.deleteMany({ userId }),
     c.personalBills.deleteMany({ userId }),
     c.personalBooks.deleteMany({ userId }),
   ]);

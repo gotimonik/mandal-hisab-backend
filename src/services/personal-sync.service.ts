@@ -8,6 +8,7 @@ import { billRefOut } from "./personal-bills.service";
 import { listBooks, realUserId } from "./personal-books.service";
 import { getMandalSync, syncMandal } from "./personal-mandal.service";
 import { listReminders } from "./personal-reminders.service";
+import { householdRaw } from "./personal-household.service";
 import { ensureSetup, listCategories, listWallets } from "./personal.service";
 import { myMandals } from "./cross-mandal.service";
 
@@ -79,7 +80,7 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
   const serverTime = new Date();
   const since = q.since ? new Date(new Date(q.since).getTime() - OVERLAP_MS) : null;
 
-  const [wallets, categories, entries, idDocs, orgIds, reminders, reminderDocs, mandalSync, books] = await Promise.all([
+  const [wallets, categories, entries, idDocs, orgIds, reminders, reminderDocs, mandalSync, books, household] = await Promise.all([
     listWallets(auth),
     listCategories(auth),
     c.personalEntries.find({ userId, ...(since ? { updatedAt: { $gte: since } } : {}) }).toArray(),
@@ -89,6 +90,7 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
     c.personalReminders.find({ userId }).toArray(),
     getMandalSync(auth).catch(() => null),
     listBooks(auth),
+    c.personalHousehold.find({ userId }).sort({ createdAt: 1, _id: 1 }).toArray(),
   ]);
   // Mandal money belongs to the person's main book only (like copying Mandal money in)
   const isMain = auth.personal?.isMain ?? true;
@@ -124,6 +126,8 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
           ),
         }
       : undefined,
+    /** household hisab (milk, maid …), in full: small */
+    household: household.map(householdRaw),
     entries: entries.map(entryRaw),
     entryCount: ids.length,
     entryHash: idsHash(ids),

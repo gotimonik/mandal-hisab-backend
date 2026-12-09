@@ -162,7 +162,8 @@ export async function deleteBook(auth: AuthContext, id: ObjectId, input: z.infer
     for (const b of bills) if (b.url && s) await s.del(b.url).catch((e) => console.warn("[books] could not delete bill", b._id.toHexString(), e));
     await c.personalBills.updateMany({ _id: { $in: billIds }, userId: me }, { $set: { url: null, entryId: null, deletedAt: new Date(), updatedAt: new Date() } });
   }
-  const [entries, wallets, categories, reminders] = await Promise.all([
+  const [, entries, wallets, categories, reminders] = await Promise.all([
+    c.personalHousehold.deleteMany({ userId: id }).then(() => null),
     c.personalEntries.deleteMany({ userId: id }),
     c.personalWallets.deleteMany({ userId: id }),
     c.personalCategories.deleteMany({ userId: id }),
