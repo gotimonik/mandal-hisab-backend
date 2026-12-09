@@ -734,6 +734,12 @@ export const SettingsSchema = z.object({
   defaultWalletId: defaultId.optional(),
   defaultExpenseCategoryId: defaultId.optional(),
   defaultIncomeCategoryId: defaultId.optional(),
+  /** the evening reminder, "HH:MM" India time; null turns it off (main book only) */
+  nudgeTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a time")
+    .nullable()
+    .optional(),
 });
 
 /** The defaults a new entry starts with (a hidden wallet / category no longer counts). */
@@ -755,6 +761,10 @@ export async function updateSettings(auth: AuthContext, input: z.infer<typeof Se
   const set: Record<string, unknown> = { updatedAt: new Date() };
   if (input.monthlyBudget !== undefined) set.personalMonthlyBudgetPaise = input.monthlyBudget || null;
   if (input.budgetAlerts !== undefined) set.personalBudgetAlerts = input.budgetAlerts;
+  if (input.nudgeTime !== undefined) {
+    if (auth.personal && !auth.personal.isMain) throw badRequest("The evening reminder is set in your main book");
+    await c.users.updateOne({ _id: auth.user._id }, { $set: { personalNudgeTime: input.nudgeTime, updatedAt: new Date() } });
+  }
   if (input.defaultWalletId) {
     const w = await c.personalWallets.findOne({ _id: input.defaultWalletId, userId });
     if (!w) throw notFound("Wallet");
@@ -776,7 +786,8 @@ export async function updateSettings(auth: AuthContext, input: z.infer<typeof Se
   await writeBookSettings(userId, { $set: set });
   const u = await readBookSettings(userId);
   const d = await personalDefaults(userId);
-  return { monthlyBudgetPaise: u?.personalMonthlyBudgetPaise ?? null, budgetAlerts: u?.personalBudgetAlerts !== false, defaults: d };
+  const nudge = !auth.personal || auth.personal.isMain ? ((await c.users.findOne({ _id: auth.user._id }, { projection: { personalNudgeTime: 1 } }))?.personalNudgeTime ?? null) : null;
+  return { monthlyBudgetPaise: u?.personalMonthlyBudgetPaise ?? null, budgetAlerts: u?.personalBudgetAlerts !== false, nudgeTime: nudge, defaults: d };
 }
 
 /* ------------------------------------------------------------------ passbook */

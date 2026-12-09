@@ -188,6 +188,20 @@ const COPY = {
     gu: (f) => ({ title: f.has("person") ? `${f.s("person")} પાસેથી લેવાના: ${f.s("title")}` : `લેવાના પૈસા: ${f.s("title")}`, body: `${phWhat(f)} — ${f.has("person") ? `${f.s("person")} એ ${phWhen(f)} આપવાનું કહ્યું છે` : `${phWhen(f)} આવવાના છે`}.${f.has("phone") ? ` ફોન: ${f.s("phone")}.` : ""}${f.has("note") ? ` ${f.s("note")}` : ""}` }),
     hi: (f) => ({ title: f.has("person") ? `${f.s("person")} से लेने हैं: ${f.s("title")}` : `लेने वाले पैसे: ${f.s("title")}`, body: `${phWhat(f)} — ${f.has("person") ? `${f.s("person")} ने ${phWhen(f)} देने को कहा है` : `${phWhen(f)} आने हैं`}।${f.has("phone") ? ` फ़ोन: ${f.s("phone")}।` : ""}${f.has("note") ? ` ${f.s("note")}` : ""}` }),
   },
+  "personal.nudge": {
+    en: (f) => ({
+      title: f.n("noted") ? "Udhar to ask for today" : "Noted today's spending?",
+      body: [f.n("noted") ? "" : "Take a minute to note what you spent and got today — it works offline too.", f.n("udharDue") ? `${f.n("udharDue")} udhar ${f.n("udharDue") === 1 ? "is" : "are"} due today.` : ""].filter(Boolean).join(" "),
+    }),
+    gu: (f) => ({
+      title: f.n("noted") ? "આજે ઉધાર માંગવાના છે" : "આજનો ખર્ચ લખ્યો?",
+      body: [f.n("noted") ? "" : "એક મિનિટમાં આજે શું ખર્ચ્યું અને શું મળ્યું તે લખી દો — ઇન્ટરનેટ વગર પણ ચાલે છે.", f.n("udharDue") ? `આજે ${f.n("udharDue")} ઉધારની તારીખ છે.` : ""].filter(Boolean).join(" "),
+    }),
+    hi: (f) => ({
+      title: f.n("noted") ? "आज उधार मांगना है" : "आज का खर्च लिखा?",
+      body: [f.n("noted") ? "" : "एक मिनट में आज क्या खर्च किया और क्या मिला, लिख लें — इंटरनेट के बिना भी चलता है।", f.n("udharDue") ? `आज ${f.n("udharDue")} उधार की तारीख है।` : ""].filter(Boolean).join(" "),
+    }),
+  },
   "personal.budget.near": {
     en: (f) => ({ title: f.has("overall") ? "80% of your monthly budget used" : `80% of your ${phCat(f)} budget used`, body: `You've spent ${f.m("spentPaise")} of ${f.m("budgetPaise")} in ${f.month("month")}.` }),
     gu: (f) => ({ title: f.has("overall") ? "મહિનાના બજેટના 80% વપરાઈ ગયા" : `${phCat(f)} ના બજેટના 80% વપરાઈ ગયા`, body: `${f.month("month")} માં ${f.m("budgetPaise")} માંથી ${f.m("spentPaise")} ખર્ચાઈ ગયા છે.` }),

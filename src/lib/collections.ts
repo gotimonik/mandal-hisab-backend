@@ -41,6 +41,8 @@ import type {
   PersonalEntryDoc,
   PersonalReminderDoc,
   PersonalHouseholdDoc,
+  PersonalUdharDoc,
+  PersonalOccasionDoc,
   PersonalBillDoc,
   PersonalBookDoc,
 } from "@/types/models";
@@ -87,6 +89,8 @@ export interface Collections {
   personalEntries: Collection<PersonalEntryDoc>;
   personalReminders: Collection<PersonalReminderDoc>;
   personalHousehold: Collection<PersonalHouseholdDoc>;
+  personalUdhar: Collection<PersonalUdharDoc>;
+  personalOccasions: Collection<PersonalOccasionDoc>;
   personalBills: Collection<PersonalBillDoc>;
   personalBooks: Collection<PersonalBookDoc>;
 }
@@ -133,6 +137,8 @@ export const COLLECTION_NAMES: (keyof Collections)[] = [
   "personalEntries",
   "personalReminders",
   "personalHousehold",
+  "personalUdhar",
+  "personalOccasions",
   "personalBills",
   "personalBooks",
 ];
@@ -297,6 +303,8 @@ async function createIndexes() {
     c.personalEntries.createIndex({ userId: 1, updatedAt: 1 }),
     c.personalReminders.createIndex({ userId: 1, isActive: 1, remindAt: 1 }),
     c.personalHousehold.createIndex({ userId: 1, createdAt: 1 }),
+    c.personalUdhar.createIndex({ userId: 1, updatedAt: -1 }),
+    c.personalOccasions.createIndex({ userId: 1, from: -1 }),
     c.personalBills.createIndex({ userId: 1, month: 1 }),
     c.personalBooks.createIndex({ userId: 1, createdAt: 1 }),
     // the daily clean-up: scanned bills never saved with an entry

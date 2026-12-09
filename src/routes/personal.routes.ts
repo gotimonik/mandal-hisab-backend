@@ -5,6 +5,8 @@ import { toCsv } from "@/lib/csv";
 import * as p from "@/services/personal.service";
 import * as rem from "@/services/personal-reminders.service";
 import * as hh from "@/services/personal-household.service";
+import * as ud from "@/services/personal-udhar.service";
+import * as oc from "@/services/personal-occasions.service";
 import * as ms from "@/services/personal-mandal.service";
 import * as bills from "@/services/personal-bills.service";
 import * as books from "@/services/personal-books.service";
@@ -80,6 +82,20 @@ export function registerPersonalRoutes(r: Router) {
   r.delete(`${base}/household/:id`, async (req) => hh.deleteHousehold(await pauth(req), parseObjectId(req.params.id, "Household item")));
   r.post(`${base}/household/:id/days`, async (req) => hh.setDays(await pauth(req), parseObjectId(req.params.id, "Household item"), await req.body(hh.DaysSchema)));
   r.post(`${base}/household/:id/pay`, async (req) => hh.payMonth(await pauth(req), parseObjectId(req.params.id, "Household item"), await req.body(hh.PaySchema)));
+
+  // udhar: money lent / borrowed, one khata page per person
+  r.get(`${base}/udhar`, async (req) => ud.listUdhar(await pauth(req)));
+  r.post(`${base}/udhar`, async (req) => ud.createUdhar(await pauth(req), await req.body(ud.UdharSchema)));
+  r.patch(`${base}/udhar/:id`, async (req) => ud.updateUdhar(await pauth(req), parseObjectId(req.params.id, "Person"), await req.body(ud.UdharUpdateSchema)));
+  r.delete(`${base}/udhar/:id`, async (req) => ud.deleteUdhar(await pauth(req), parseObjectId(req.params.id, "Person")));
+  r.post(`${base}/udhar/:id/lines`, async (req) => ud.addLine(await pauth(req), parseObjectId(req.params.id, "Person"), await req.body(ud.LineSchema)));
+  r.delete(`${base}/udhar/:id/lines/:lineId`, async (req) => ud.deleteLine(await pauth(req), parseObjectId(req.params.id, "Person"), parseObjectId(req.params.lineId, "Entry")));
+
+  // occasion budgets: Diwali, a wedding, a trip …
+  r.get(`${base}/occasions`, async (req) => oc.listOccasions(await pauth(req)));
+  r.post(`${base}/occasions`, async (req) => oc.createOccasion(await pauth(req), await req.body(oc.OccasionSchema)));
+  r.patch(`${base}/occasions/:id`, async (req) => oc.updateOccasion(await pauth(req), parseObjectId(req.params.id, "Occasion"), await req.body(oc.OccasionUpdateSchema)));
+  r.delete(`${base}/occasions/:id`, async (req) => oc.deleteOccasion(await pauth(req), parseObjectId(req.params.id, "Occasion")));
 
   r.get(`${base}/mandal-sync`, async (req) => ms.getMandalSync(await pauth(req)));
   r.patch(`${base}/mandal-sync`, async (req) => ms.updateMandalSync(await pauth(req), await req.body(ms.MandalSyncSchema)));

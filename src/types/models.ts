@@ -48,6 +48,10 @@ export interface UserDoc extends Timestamps {
   personalMonthlyBudgetPaise?: number | null;
   /** Personal Hisab: push when spending reaches 80 % / goes over a budget (absent = on). */
   personalBudgetAlerts?: boolean;
+  /** Personal Hisab: the evening push "did you note today's spending?" ("HH:MM", India time; null/absent = off). Main book only. */
+  personalNudgeTime?: string | null;
+  /** the day the evening push was last looked at (one a day) */
+  personalNudgeSentOn?: Date | null;
   /** Personal Hisab: what a new entry starts with, so it needn't be picked every time. */
   personalDefaults?: { walletId?: Id | null; expenseCategoryId?: Id | null; incomeCategoryId?: Id | null } | null;
   /** Personal Hisab: copy the person's own Mandal money (hapta paid, upad, withdrawals …) into their book. */
@@ -1281,6 +1285,37 @@ export interface PersonalHouseholdDoc extends Timestamps {
   categoryId: Id | null;
   walletId: Id | null;
   isArchived: boolean;
+}
+
+/** Udhar: money given to or got from one person, outside the wallets (like a khata). */
+export interface PersonalUdharDoc extends Timestamps {
+  _id: Id;
+  /** the book (main book = the person's own id) */
+  userId: Id;
+  name: string;
+  phone: string | null;
+  /** "gave": they owe you more. "got": you owe them more (or they paid back). */
+  lines: { _id: Id; type: "gave" | "got"; amountPaise: number; date: Date; note: string | null; createdAt: Date }[];
+  /** the day to ask (or to pay back) */
+  remindOn: Date | null;
+  isArchived: boolean;
+}
+
+/** An occasion's budget (Diwali, a wedding, a trip): spending between two days, against last time. */
+export interface PersonalOccasionDoc extends Timestamps {
+  _id: Id;
+  /** the book (main book = the person's own id) */
+  userId: Id;
+  name: string;
+  kind: "diwali" | "navratri" | "uttarayan" | "wedding" | "trip" | "school" | "other";
+  from: Date;
+  to: Date;
+  budgetPaise: number;
+  /** only these spending categories count; empty = all spending */
+  categoryIds: Id[];
+  /** the same occasion last time, to compare with (null = a year before from–to) */
+  compareFrom: Date | null;
+  compareTo: Date | null;
 }
 
 export interface PersonalReminderDoc extends Timestamps {

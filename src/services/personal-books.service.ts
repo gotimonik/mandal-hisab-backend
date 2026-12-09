@@ -163,7 +163,7 @@ export async function deleteBook(auth: AuthContext, id: ObjectId, input: z.infer
     await c.personalBills.updateMany({ _id: { $in: billIds }, userId: me }, { $set: { url: null, entryId: null, deletedAt: new Date(), updatedAt: new Date() } });
   }
   const [, entries, wallets, categories, reminders] = await Promise.all([
-    c.personalHousehold.deleteMany({ userId: id }).then(() => null),
+    c.personalHousehold.deleteMany({ userId: id }).then(() => c.personalUdhar.deleteMany({ userId: id })).then(() => c.personalOccasions.deleteMany({ userId: id })).then(() => null),
     c.personalEntries.deleteMany({ userId: id }),
     c.personalWallets.deleteMany({ userId: id }),
     c.personalCategories.deleteMany({ userId: id }),
