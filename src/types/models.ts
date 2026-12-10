@@ -890,6 +890,8 @@ export interface PushDeviceDoc {
   platform: "ios" | "android";
   /** The sign-in session on that phone: signing out there stops its pushes. */
   sessionId?: Id | null;
+  /** The app on that phone rings Personal Hisab reminders itself (push.service LOCAL_REMINDER_TYPES are not pushed to it). */
+  localReminders?: boolean;
   createdAt: Date;
   lastSeenAt: Date;
 }

@@ -67,6 +67,27 @@ describe("phone push notifications", () => {
 
   });
 
+  it("a phone that rings Personal Hisab reminders itself isn't pushed them, other phones and alerts still are", async () => {
+    const o = await setupOrg();
+    const ringsItself = token();
+    const older = token();
+    await ok(api("POST", "/me/push-devices", { token: o.admin.token, body: { token: ringsItself, platform: "android", localReminders: true } }));
+    await ok(api("POST", "/me/push-devices", { token: o.admin.token, body: { token: older, platform: "ios" } }));
+    const sent: string[] = [];
+    setPushTransport(async (m) => (sent.push(`${m.token}:${m.title}`), "ok"));
+    const c = await cols();
+    const push = async (type: string) => {
+      const id = new ObjectId();
+      await c.notifications.insertOne({ _id: id, organizationId: null, userId: new ObjectId(o.admin.userId), type, title: type, body: "B", dedupeKey: uniq(), readAt: null, createdAt: new Date() });
+      return sendNotificationPush(id);
+    };
+    expect(await push("personal.reminder")).toBe(1);
+    expect(await push("personal.nudge")).toBe(1);
+    expect(await push("payment.request")).toBe(2);
+    expect(sent.filter((s) => s.startsWith(ringsItself))).toHaveLength(1);
+    expect(sent.filter((s) => s.startsWith(older))).toHaveLength(3);
+  });
+
   it("never pushes to any phone when the account turned push notifications off", async () => {
     const o = await setupOrg();
     const c = await cols();

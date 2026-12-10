@@ -18,7 +18,12 @@ import { isLang } from "./notification-copy";
 export const PushDeviceSchema = z.object({
   token: z.string().min(20).max(4096),
   platform: z.enum(["ios", "android"]),
+  /** this app rings Personal Hisab reminders itself (scheduled on the phone, works offline): don't push those */
+  localReminders: z.boolean().optional(),
 });
+
+/** Personal Hisab alerts a phone with `localReminders` rings itself — never pushed to it as well. */
+export const LOCAL_REMINDER_TYPES = new Set(["personal.reminder", "personal.collect", "personal.nudge"]);
 
 /**
  * The app registers its push token after sign-in (and whenever Firebase gives it a new one).
@@ -30,7 +35,7 @@ export async function registerDevice(auth: AuthContext, input: z.infer<typeof Pu
   // A token belongs to one install: if someone else signs in on this phone, it moves to them.
   await c.pushDevices.updateOne(
     { token: input.token },
-    { $set: { userId: auth.user._id, platform: input.platform, sessionId: auth.session._id, lastSeenAt: now }, $setOnInsert: { _id: new ObjectId(), token: input.token, createdAt: now } },
+    { $set: { userId: auth.user._id, platform: input.platform, sessionId: auth.session._id, localReminders: input.localReminders === true, lastSeenAt: now }, $setOnInsert: { _id: new ObjectId(), token: input.token, createdAt: now } },
     { upsert: true },
   );
   return { ok: true, enabled: auth.user.pushEnabled !== false };
@@ -114,6 +119,8 @@ export async function sendNotificationPush(notificationId: ObjectId) {
   const title = org?.name ? `${words.title} · ${org.name}` : words.title;
   let sent = 0;
   for (const d of devices) {
+    // this phone rang it already, from its own schedule (offline too)
+    if (d.localReminders && LOCAL_REMINDER_TYPES.has(n.type)) continue;
     // one phone failing (network, Apple credentials …) never stops the others
     let r: SendResult;
     try {
