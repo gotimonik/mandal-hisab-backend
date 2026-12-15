@@ -10,6 +10,7 @@ import { dateOnly } from "@/validators/common";
 import { FUND_LOANS, accountBalances, accountClass, accountLabels, faKey, normalBalance } from "./ledger.service";
 import { fundLoanTotals } from "./fund-loan.service";
 import { mandalShareValue } from "./membership.service";
+import { membersSheet } from "./members-sheet.service";
 import { loanSummary } from "./loan.service";
 import { memberSchemes } from "./scheme.service";
 
@@ -68,6 +69,8 @@ function periodExpr(groupBy: ReportParams["groupBy"], fyStartMonth: number) {
 
 export async function adminDashboard(ctx: OrgContext) {
   const c = await cols();
+  // "each hapta share" worked out exactly as on the members sheet and each member's own page
+  const sheetP = membersSheet(ctx).catch(() => null);
   const { today } = range(ctx, ReportQuery.parse({}));
   const fy = financialYear(today, ctx.org.settings.financialYearStartMonth);
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
@@ -322,6 +325,8 @@ export async function adminDashboard(ctx: OrgContext) {
       upadMonthlyInterestPaise: fundLoans.monthlyInterestPaise,
       mandalOwnPaise: shareValue.mandalOwnPaise,
       perShareMandalPaise: shareValue.perShareMandalPaise,
+      /** what each hapta share gets if everything is collected (cash + upad + hapta and upad interest due) — the members sheet's figure */
+      ...(await sheetP.then((sh) => (sh ? { shareOutTotalPaise: sh.totalPaise, eachSharePaise: sh.eachPaise, shareParts: sh.parts, sharesByHapta: sh.byShares } : {}))),
       /** cash + money lent out of the fund */
       mandalFundPaise: accounts.reduce((s, a) => s + byKey(ledgerFacet.allTime, faKey(a._id)), 0) + fundLoans.outstandingPaise,
       monthExpectedPaise: monthHapta.expected,
