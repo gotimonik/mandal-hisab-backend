@@ -34,7 +34,11 @@ export const LineSchema = z.object({
   amount: money(),
   date: dateOnly,
   note: z.string().trim().max(120).optional().nullable().transform((v) => v || null),
+  /** the wallet the money left (gave) or came into (got); none = kept outside the wallets */
+  walletId: objectId.optional().nullable().or(z.literal("").transform(() => null)),
   id: objectId.optional(),
+  /** the id the phone gave the wallet's entry it already shows */
+  entryId: objectId.optional(),
 });
 
 export function udharRaw(u: PersonalUdharDoc) {
@@ -42,7 +46,7 @@ export function udharRaw(u: PersonalUdharDoc) {
     _id: u._id.toHexString(),
     name: u.name,
     phone: u.phone,
-    lines: u.lines.map((l) => ({ _id: l._id.toHexString(), type: l.type, amountPaise: l.amountPaise, date: formatDateOnly(l.date), note: l.note, createdAt: l.createdAt.toISOString() })),
+    lines: u.lines.map((l) => ({ _id: l._id.toHexString(), type: l.type, amountPaise: l.amountPaise, date: formatDateOnly(l.date), note: l.note, walletId: l.walletId ? l.walletId.toHexString() : null, entryId: l.entryId ? l.entryId.toHexString() : null, createdAt: l.createdAt.toISOString() })),
     remindOn: u.remindOn ? formatDateOnly(u.remindOn) : null,
     isArchived: u.isArchived,
     updatedAt: u.updatedAt.toISOString(),
@@ -92,9 +96,12 @@ export async function updateUdhar(auth: AuthContext, id: ObjectId, input: z.infe
   return { item: udharRaw(await mine(auth, id)) };
 }
 
+/** Removing a person takes their wallet entries with them (the money goes back as it was). */
 export async function deleteUdhar(auth: AuthContext, id: ObjectId) {
-  const r = await (await cols()).personalUdhar.deleteOne({ _id: id, userId: auth.user._id });
+  const c = await cols();
+  const r = await c.personalUdhar.deleteOne({ _id: id, userId: auth.user._id });
   if (!r.deletedCount) throw notFound("Person");
+  await c.personalEntries.deleteMany({ userId: auth.user._id, "udhar.personId": id });
   return { ok: true };
 }
 
@@ -106,7 +113,36 @@ export async function addLine(auth: AuthContext, id: ObjectId, input: z.infer<ty
   if (u.lines.some((l) => l._id.equals(lineId))) return { item: udharRaw(u), duplicate: true };
   if (u.lines.length >= MAX_LINES) throw badRequest(`Up to ${MAX_LINES} entries for one person`);
   const now = new Date();
-  const line = { _id: lineId, type: input.type, amountPaise: input.amount, date: input.date, note: input.note ?? null, createdAt: now };
+  const userId = auth.user._id;
+  let entryId: ObjectId | null = null;
+  if (input.walletId) {
+    const w = await c.personalWallets.findOne({ _id: input.walletId, userId });
+    if (!w) throw notFound("Wallet");
+    if (w.isArchived) throw badRequest(`"${w.name}" is hidden. Show it again in Wallets to use it`);
+    // money out (gave) or in (got) of the wallet: not spending or income
+    entryId = input.entryId ?? new ObjectId();
+    try {
+      await c.personalEntries.insertOne({
+        _id: entryId,
+        userId,
+        type: input.type === "gave" ? "out" : "in",
+        amountPaise: input.amount,
+        date: input.date,
+        walletId: w._id,
+        toWalletId: null,
+        categoryId: null,
+        note: `Udhar · ${u.name}${input.note ? ` · ${input.note}` : ""}`,
+        idempotencyKey: `udhar-${lineId.toHexString()}`,
+        udhar: { personId: u._id, lineId },
+        createdAt: now,
+        updatedAt: now,
+      });
+    } catch (e) {
+      if (!isDuplicateKeyError(e)) throw e;
+      entryId = (await c.personalEntries.findOne({ userId, idempotencyKey: `udhar-${lineId.toHexString()}` }, { projection: { _id: 1 } }))?._id ?? entryId;
+    }
+  }
+  const line = { _id: lineId, type: input.type, amountPaise: input.amount, date: input.date, note: input.note ?? null, walletId: input.walletId ?? null, entryId, createdAt: now };
   // settled: nothing left to ask for
   const settled = udharBalance({ lines: [...u.lines, line] }) === 0;
   await c.personalUdhar.updateOne(
@@ -121,5 +157,7 @@ export async function deleteLine(auth: AuthContext, id: ObjectId, lineId: Object
   const u = await mine(auth, id);
   if (!u.lines.some((l) => l._id.equals(lineId))) throw notFound("Entry");
   await c.personalUdhar.updateOne({ _id: id, userId: auth.user._id }, { $pull: { lines: { _id: lineId } }, $set: { updatedAt: new Date() } });
+  // its wallet entry goes too: the money is back as it was
+  await c.personalEntries.deleteMany({ userId: auth.user._id, "udhar.lineId": lineId });
   return { item: udharRaw(await mine(auth, id)) };
 }

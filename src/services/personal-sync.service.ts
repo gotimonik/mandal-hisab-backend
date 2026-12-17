@@ -47,6 +47,7 @@ const entryRaw = (e: PersonalEntryDoc) => ({
   note: e.note ?? null,
   bill: billRefOut(e.bill),
   source: e.source ? { organizationId: e.source.organizationId.toHexString(), kind: e.source.kind, part: e.source.part } : null,
+  udhar: e.udhar ? { personId: e.udhar.personId.toHexString(), lineId: e.udhar.lineId.toHexString() } : null,
   createdAt: e.createdAt.toISOString(),
 });
 

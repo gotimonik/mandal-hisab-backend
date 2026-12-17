@@ -149,6 +149,7 @@ function entryOut(e: PersonalEntryDoc, book: Book) {
     toWallet: tw ? walletOut(tw) : null,
     category: k ? categoryOut(k) : null,
     /** copied from a Mandal (read-only except wallet and note) */
+    udhar: e.udhar ? { personId: e.udhar.personId, lineId: e.udhar.lineId } : null,
     mandal: e.source ? { organizationId: e.source.organizationId, name: book.orgName.get(e.source.organizationId.toHexString()) ?? null, kind: e.source.kind, part: e.source.part } : null,
     bill: billRefOut(e.bill),
     createdAt: e.createdAt,
@@ -318,6 +319,7 @@ export async function updateEntry(auth: AuthContext, id: ObjectId, body: unknown
   const userId = own(auth);
   const existing = await c.personalEntries.findOne({ _id: id, userId });
   if (!existing) throw notFound("Entry");
+  if (existing.udhar) throw badRequest("This is udhar. Change or remove it on the Udhar page");
   if (existing.source) {
     const v = MandalEntryUpdateSchema.parse(body);
     const w = await c.personalWallets.findOne({ _id: v.walletId, userId });
@@ -343,8 +345,9 @@ export async function updateEntry(auth: AuthContext, id: ObjectId, body: unknown
 
 export async function deleteEntry(auth: AuthContext, id: ObjectId) {
   const c = await cols();
-  const e = await c.personalEntries.findOne({ _id: id, userId: own(auth) }, { projection: { source: 1, bill: 1 } });
+  const e = await c.personalEntries.findOne({ _id: id, userId: own(auth) }, { projection: { source: 1, bill: 1, udhar: 1 } });
   if (!e) throw notFound("Entry");
+  if (e.udhar) throw badRequest("This is udhar. Change or remove it on the Udhar page");
   if (e.source) throw badRequest("This comes from your Mandal. It goes away by itself if the Mandal reverses it");
   const r = await c.personalEntries.deleteOne({ _id: id, userId: own(auth) });
   if (!r.deletedCount) throw notFound("Entry");

@@ -1189,6 +1189,8 @@ export interface PersonalEntryDoc extends Timestamps {
   idempotencyKey: string;
   /** the bill (photo or PDF) kept with this entry — see PersonalBillDoc */
   bill?: PersonalBillRef | null;
+  /** made by an udhar entry that named a wallet (money in / out, not income or spending): changed only on the Udhar page */
+  udhar?: { personId: Id; lineId: Id } | null;
   /** made by the Mandal sync from one of the Mandal's transactions (read-only except wallet and note) */
   source?: {
     organizationId: Id;
@@ -1300,7 +1302,8 @@ export interface PersonalUdharDoc extends Timestamps {
   name: string;
   phone: string | null;
   /** "gave": they owe you more. "got": you owe them more (or they paid back). */
-  lines: { _id: Id; type: "gave" | "got"; amountPaise: number; date: Date; note: string | null; createdAt: Date }[];
+  /** walletId: the wallet the money left or came into (its money in / out entry is entryId); null = kept outside the wallets */
+  lines: { _id: Id; type: "gave" | "got"; amountPaise: number; date: Date; note: string | null; walletId?: Id | null; entryId?: Id | null; createdAt: Date }[];
   /** the day to ask (or to pay back) */
   remindOn: Date | null;
   isArchived: boolean;
