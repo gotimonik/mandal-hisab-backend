@@ -8,8 +8,8 @@ import { audit } from "@/lib/audit";
 import { badRequest, conflict, isDuplicateKeyError, notFound } from "@/lib/errors";
 import { formatIndianDate, parseDateOnly, todayIn } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
-import type { FundLoanDoc, FundLoanDueDoc, FundLoanPaymentDoc, OrganizationDoc } from "@/types/models";
-import { dateOnly, idempotencyKey, money, optText, rateString } from "@/validators/common";
+import type { FundLoanDoc, FundLoanDueDoc, FundLoanPaymentDoc, OrganizationDoc, UpadInstallmentPlan } from "@/types/models";
+import { dateOnly, idempotencyKey, money, optText, rateString, reason } from "@/validators/common";
 import { FUND_LOANS, INCOME_KEYS, MEMBER_FUNDS, OPENING_EQUITY, UPAD_ADVANCE, faKey, fyNumber, postTransaction, reverseTransaction } from "./ledger.service";
 import { aheadLimit, applyUpadAdvance, changeAdvance, reverseInterestPayment } from "./upad-interest.service";
 import { availableCashPaise, balanceOf, requireAccount } from "./account.service";
@@ -672,6 +672,122 @@ export async function cancelFundLoan(ctx: OrgContext, loanId: ObjectId, reasonTe
     await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "fundLoan.cancel", entityType: "fundLoan", entityId: loanId, reason: reasonText }, session);
   });
   return { ok: true };
+}
+
+/* ------------------------------------------------------------------ correct a running upad */
+
+export const EditLoanSchema = z
+  .object({
+    /** the right amount given */
+    amount: money().optional(),
+    /** the right % per month */
+    monthlyRate: rateString.optional(),
+    reason,
+  })
+  .refine((v) => v.amount !== undefined || v.monthlyRate !== undefined, "Enter the correct amount or interest rate");
+
+/** A running upad's installments for a corrected amount: same count and months, the installment worked out again. */
+function replan(plan: UpadInstallmentPlan, newPrincipalPaise: number, deltaPaise: number): UpadInstallmentPlan {
+  const base = plan.basePaise !== undefined ? plan.basePaise + deltaPaise : newPrincipalPaise;
+  const amountPaise = Math.ceil(base / plan.count / 100) * 100;
+  return { ...plan, amountPaise, ...(plan.basePaise !== undefined ? { basePaise: base } : {}) };
+}
+
+/**
+ * Correct the amount and / or interest rate of a running upad entered wrongly.
+ *
+ *  - Rate: every month's interest not yet paid is worked out again at the new rate. Months
+ *    already paid (in full or in part) are kept as they were — reverse those payments first to
+ *    have them worked out again.
+ *  - Amount: the "upad given" entry is reversed and posted again for the right amount on the
+ *    same date and from the same account (so the cash book is right from that day). What has
+ *    been returned stays returned; the outstanding amount moves by the difference. Installments,
+ *    if any, keep their count and months with the installment worked out again.
+ */
+export async function editFundLoan(ctx: OrgContext, loanId: ObjectId, input: z.infer<typeof EditLoanSchema>) {
+  const c = await cols();
+  const loan = await c.fundLoans.findOne({ _id: loanId, organizationId: ctx.orgId });
+  if (!loan) throw notFound("Upad");
+  if (loan.status !== "active") throw badRequest(`This upad is ${loan.status} — only a running upad can be changed`);
+  const cur = ctx.org.settings.currency;
+  const amount = input.amount ?? loan.principalPaise;
+  const rate = input.monthlyRate ?? loan.monthlyRate;
+  if (Number(rate) <= 0) throw badRequest("Enter the monthly interest rate");
+  const amountChanged = amount !== loan.principalPaise;
+  const rateChanged = Number(rate) !== Number(loan.monthlyRate);
+  if (!amountChanged && !rateChanged) throw badRequest("Nothing changed — enter the correct amount or interest rate");
+  const returned = loan.principalPaise - loan.outstandingPaise;
+  if (amount <= returned) throw badRequest(`${formatMoney(returned, cur)} of this upad has already been returned — the amount must be more than that`);
+  const delta = amount - loan.principalPaise;
+  const member = await c.members.findOne({ _id: loan.memberId, organizationId: ctx.orgId }, { projection: { name: 1 } });
+
+  const updated = await withTransaction(async (session) => {
+    let transactionId = loan.transactionId;
+    let plan = loan.installmentPlan ?? null;
+    if (amountChanged) {
+      const lines = await c.ledgerEntries.find({ transactionId: loan.transactionId, organizationId: ctx.orgId }, { session }).toArray();
+      // where the money came from: the fund's cash / bank account (or opening balance for a brought-forward upad)
+      const from = lines.find((l) => l.creditPaise > 0);
+      if (!from) throw badRequest("This upad's entry can't be found — cancel it and give it again instead");
+      if (delta > 0 && from.financialAccountId) {
+        const account = await requireAccount(ctx.orgId, from.financialAccountId, session);
+        const bal = await balanceOf(ctx.orgId, account._id, session);
+        if (bal < delta) throw badRequest(`${account.name} has only ${formatMoney(bal, cur)} — the Mandal can't give ${formatMoney(delta, cur)} more than it holds`);
+      }
+      const why = `Upad ${loan.number} corrected: ${input.reason}`;
+      await reverseTransaction(ctx.org, loan.transactionId, why, ctx.user._id, loan.date, session);
+      const txn = await postTransaction(
+        {
+          org: ctx.org,
+          type: "fund_loan_given",
+          date: loan.date,
+          description: `Upad ${loan.number} to ${member?.name ?? "member"} @ ${rate}% per month (corrected from ${formatMoney(loan.principalPaise, cur)})`,
+          lines: [
+            { accountKey: FUND_LOANS, debitPaise: amount, memberId: loan.memberId },
+            { accountKey: from.accountKey, creditPaise: amount },
+          ],
+          createdBy: ctx.user._id,
+          memberId: loan.memberId,
+          sourceType: "fundLoan",
+          sourceId: loan._id,
+          reason: why,
+        },
+        session,
+      );
+      transactionId = txn._id;
+      if (plan) plan = replan(plan, amount, delta);
+    }
+    const r = await c.fundLoans.updateOne(
+      { _id: loanId, organizationId: ctx.orgId, status: "active", principalPaise: loan.principalPaise, outstandingPaise: loan.outstandingPaise, transactionId: loan.transactionId },
+      { $set: { principalPaise: amount, outstandingPaise: loan.outstandingPaise + delta, monthlyRate: rate, installmentPlan: plan, transactionId, updatedAt: new Date() } },
+      { session },
+    );
+    if (r.modifiedCount !== 1) throw conflict("The upad changed — please try again");
+    await audit(
+      {
+        organizationId: ctx.orgId,
+        actorId: ctx.user._id,
+        action: "fundLoan.edit",
+        entityType: "fundLoan",
+        entityId: loanId,
+        before: { amountPaise: loan.principalPaise, monthlyRate: loan.monthlyRate, installmentPlan: loan.installmentPlan ?? null },
+        after: { amountPaise: amount, monthlyRate: rate, installmentPlan: plan },
+        reason: input.reason,
+      },
+      session,
+    );
+    return { ...loan, principalPaise: amount, outstandingPaise: loan.outstandingPaise + delta, monthlyRate: rate, installmentPlan: plan, transactionId };
+  });
+  // unpaid months worked out again for the new amount / rate (paid months are left as they are)
+  await refreshLoanDues(ctx.org, updated);
+  await notifyMember(ctx.orgId, loan.memberId, {
+    actorId: ctx.user._id,
+    type: "fundLoan.edited",
+    copy: copy("fundLoan.edited", { number: loan.number, amountPaise: amount, rate, reason: input.reason }, cur),
+    link: `/org/${ctx.orgId}/my`,
+    dedupeKey: `fl-edit:${loan._id}:${updated.transactionId}:${rate}`,
+  });
+  return { ok: true, loan: updated };
 }
 
 /* ------------------------------------------------------------------ queries */

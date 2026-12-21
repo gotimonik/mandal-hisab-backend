@@ -294,6 +294,11 @@ const COPY = {
     gu: (f) => ({ title: "તમને ઉપાડ મળ્યો", body: `${f.m("amountPaise")} ઉપાડ (${f.s("number")}). વ્યાજ: માસિક ${f.s("rate")}%, ${f.month("fromMonth")} થી.${f.has("installments") ? ` ઉપાડ ${f.s("installments")} માસિક હપ્તામાં, દર મહિને ${f.m("installmentPaise")} વ્યાજ સાથે ભરવાનો રહેશે.` : ""}` }),
     hi: (f) => ({ title: "आपको उपाड़ मिला", body: `${f.m("amountPaise")} उपाड़ (${f.s("number")})। ब्याज: मासिक ${f.s("rate")}%, ${f.month("fromMonth")} से।${f.has("installments") ? ` उपाड़ ${f.s("installments")} मासिक किस्तों में, हर महीने ${f.m("installmentPaise")} ब्याज के साथ लौटाना है।` : ""}` }),
   },
+  "fundLoan.edited": {
+    en: (f) => ({ title: "Your upad was corrected", body: `${f.s("number")} is now ${f.m("amountPaise")} at ${f.s("rate")}% a month.${f.has("reason") ? ` Reason: ${f.s("reason")}` : ""}` }),
+    gu: (f) => ({ title: "તમારો ઉપાડ સુધાર્યો", body: `${f.s("number")} હવે ${f.m("amountPaise")}, માસિક ${f.s("rate")}% વ્યાજે.${f.has("reason") ? ` કારણ: ${f.s("reason")}` : ""}` }),
+    hi: (f) => ({ title: "आपका उपाड़ सुधारा गया", body: `${f.s("number")} अब ${f.m("amountPaise")}, मासिक ${f.s("rate")}% ब्याज पर।${f.has("reason") ? ` कारण: ${f.s("reason")}` : ""}` }),
+  },
   "org.moneyReset": {
     en: (f) => ({ title: "Mandal hisab reset", body: `${f.s("actor")} cleared all hapta, upad and interest entries to start the hisab afresh. Members are kept; balances will be brought in again.` }),
     gu: (f) => ({ title: "મંડળનો હિસાબ ફરી શરૂ", body: `${f.s("actor")} એ હિસાબ નવેસરથી શરૂ કરવા બધા હપ્તા, ઉપાડ અને વ્યાજની એન્ટ્રી કાઢી નાખી. સભ્યો એ જ છે; બાકી રકમ ફરીથી ઉમેરાશે.` }),

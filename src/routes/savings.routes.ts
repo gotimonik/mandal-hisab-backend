@@ -196,6 +196,7 @@ export function registerSavingsRoutes(r: Router) {
   r.post("/orgs/:orgId/fund-loans/installments/start-all", async (req) => fl.startInstallmentsForAll(await req.org("withdrawals.record", W), await req.body(fl.StartInstallmentsSchema.partial())));
   r.post("/orgs/:orgId/fund-loans/:id/installments", async (req) => fl.startInstallments(await req.org("withdrawals.record", W), parseObjectId(req.params.id, "Upad"), await req.body(fl.StartInstallmentsSchema)));
   r.post("/orgs/:orgId/fund-loans/:id/installments/stop", async (req) => fl.stopInstallments(await req.org("withdrawals.record", W), parseObjectId(req.params.id, "Upad")));
+  r.post("/orgs/:orgId/fund-loans/:id/edit", async (req) => fl.editFundLoan(await req.org("transactions.adjust", W), parseObjectId(req.params.id, "Upad"), await req.body(fl.EditLoanSchema)));
   r.post("/orgs/:orgId/fund-loans/:id/cancel", async (req) => {
     const b = await req.body(z.object({ reason }));
     return fl.cancelFundLoan(await req.org("transactions.adjust", W), parseObjectId(req.params.id, "Upad"), b.reason);

@@ -17,6 +17,7 @@ const ACTIONS = [
   "expense.reverse",
   "withdrawal.reverse",
   "fundLoan.cancel",
+  "fundLoan.edit",
   "fundLoan.payment.reverse",
   "upadInterest.reverse",
   "loan.repayment_reverse",
