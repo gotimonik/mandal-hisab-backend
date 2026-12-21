@@ -1,4 +1,5 @@
 import * as backup from "@/services/backup.service";
+import * as eraseService from "@/services/erase.service";
 import { z } from "zod";
 import type { Router } from "@/lib/http";
 import { parseObjectId } from "@/lib/auth";
@@ -244,6 +245,8 @@ export function registerOrgRoutes(r: Router) {
   r.get("/orgs/:orgId/transactions", async (req) =>
     accountService.listTransactions(await req.org("transactions.view"), req.queryAs(accountService.TxnListQuery)),
   );
+  // delete entries made by mistake (one or many): undone, then erased with everything behind them
+  r.post("/orgs/:orgId/transactions/erase", async (req) => eraseService.eraseTransactions(await req.org("transactions.adjust", W), await req.body(eraseService.EraseSchema)));
   r.post("/orgs/:orgId/transactions/:id/reverse", async (req) => {
     const b = await req.body(z.object({ reason }));
     return accountService.reverseGeneric(await req.org("transactions.adjust", W), parseObjectId(req.params.id, "Transaction"), b.reason);
