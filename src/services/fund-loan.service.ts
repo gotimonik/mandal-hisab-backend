@@ -10,8 +10,9 @@ import { formatIndianDate, parseDateOnly, todayIn } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
 import type { FundLoanDoc, FundLoanDueDoc, FundLoanPaymentDoc, OrganizationDoc, UpadInstallmentPlan } from "@/types/models";
 import { dateOnly, idempotencyKey, money, optText, rateString, reason } from "@/validators/common";
+import { assertSameEntry, type SaveGuard } from "./collect-guard.service";
 import { FUND_LOANS, INCOME_KEYS, MEMBER_FUNDS, OPENING_EQUITY, UPAD_ADVANCE, faKey, fyNumber, postTransaction, reverseTransaction } from "./ledger.service";
-import { aheadLimit, applyUpadAdvance, changeAdvance, reverseInterestPayment } from "./upad-interest.service";
+import { aheadLimit, applyUpadAdvance, auditWaive, changeAdvance, checkWaive, reverseInterestPayment, undoWaivers, waiveRest } from "./upad-interest.service";
 import { availableCashPaise, balanceOf, requireAccount } from "./account.service";
 import { postMemberEntry } from "./member-ledger.service";
 import { rateInterest } from "./member-interest.service";
@@ -65,7 +66,7 @@ function dueDateFor(org: Pick<OrganizationDoc, "settings">, period: string, cal?
 /**
  * Create / refresh the monthly interest dues of loans up to the current month. Idempotent.
  * Unpaid dues are recalculated (e.g. after a principal repayment recorded late); dues that have
- * been (partly) paid are never changed.
+ * been (partly) paid, or let off, are never changed.
  *
  * Done in a fixed number of round trips regardless of how many loans / months there are:
  * one read of the dues, one read of the payments, one bulk write of the changes.
@@ -78,7 +79,7 @@ export async function refreshDuesFor(org: Pick<OrganizationDoc, "_id" | "setting
   const current = monthOf(today);
   const ids = live.map((l) => l._id);
   const [existing, payments] = await Promise.all([
-    c.fundLoanDues.find({ organizationId: org._id, loanId: { $in: ids } }, { session, projection: { loanId: 1, period: 1, paidPaise: 1, interestPaise: 1, principalBasisPaise: 1, days: 1 } }).toArray(),
+    c.fundLoanDues.find({ organizationId: org._id, loanId: { $in: ids } }, { session, projection: { loanId: 1, period: 1, paidPaise: 1, interestPaise: 1, principalBasisPaise: 1, days: 1, waivedPaise: 1 } }).toArray(),
     c.fundLoanPayments.find({ organizationId: org._id, loanId: { $in: ids }, status: "valid", principalPaise: { $gt: 0 } }, { session, projection: { loanId: 1, date: 1, principalPaise: 1 } }).toArray(),
   ]);
   const now = new Date();
@@ -94,7 +95,7 @@ export async function refreshDuesFor(org: Pick<OrganizationDoc, "_id" | "setting
     // by days: the cycles that have ended (their interest is final), see upad-cycle.ts
     const upTo = byDays !== null ? lastDuePeriod(loan, byDays, today, repaid) : current;
     // a due beyond that (e.g. after a full repayment was reversed) goes until its cycle ends
-    for (const d of byPeriod.values()) if (d.period > upTo && d.paidPaise === 0) ops.push({ deleteOne: { filter: { _id: d._id, paidPaise: 0 } } });
+    for (const d of byPeriod.values()) if (d.period > upTo && d.paidPaise === 0 && !d.waivedPaise) ops.push({ deleteOne: { filter: { _id: d._id, paidPaise: 0 } } });
     for (let p = loan.firstInterestMonth; p <= upTo; p = nextMonth(p)) {
       let basis: number;
       let interest: number;
@@ -109,6 +110,7 @@ export async function refreshDuesFor(org: Pick<OrganizationDoc, "_id" | "setting
         interest = rateInterest(basis, loan.monthlyRate);
       }
       const due = byPeriod.get(p);
+      if (due?.waivedPaise) continue; // settled with a round-off: not worked out again
       if (!due) {
         if (interest <= 0) continue;
         // upsert + $setOnInsert: never overwrites a due created concurrently
@@ -364,11 +366,7 @@ export async function stopInstallmentsForAll(ctx: OrgContext) {
 
 /* ------------------------------------------------------------------ interest shares */
 
-/**
- * Split `amount` among members in proportion to their current savings balances (largest
- * remainder, so the shares add up exactly). Falls back to equal shares when nobody has a
- * positive balance, and to the borrower when there are no active members.
- */
+/** Split `amount` by weight (largest remainder, so the parts add up exactly). */
 export function splitByWeight(amount: number, weights: { id: string; w: number }[]): Map<string, number> {
   const out = new Map<string, number>();
   const total = weights.reduce((s, x) => s + x.w, 0);
@@ -388,11 +386,25 @@ export function splitByWeight(amount: number, weights: { id: string; w: number }
   return out;
 }
 
+/** Whether a member has a part in the Mandal's savings: on a hapta, or with savings (not someone only on the list). */
+export async function saversOf(orgId: ObjectId, session?: ClientSession) {
+  const c = await cols();
+  const on = new Set((await c.memberSchemeEnrollments.find({ organizationId: orgId, status: "active" }, { session, projection: { memberId: 1 } }).toArray()).map((e) => e.memberId.toHexString()));
+  return (m: { _id: ObjectId; balancePaise?: number }) => (m.balancePaise ?? 0) > 0 || on.has(m._id.toHexString());
+}
+
+/**
+ * Who gets what of an upad interest payment: by hapta shares, so every share earns the same
+ * whatever order the day's entries are typed in (it was by savings at that minute, which gave
+ * more to whoever's hapta was entered first). Only members who fully belong: someone who still
+ * owes their joining amount gets a part once it's paid. Goes to the borrower if there is no one.
+ */
 export async function interestShares(orgId: ObjectId, amount: number, borrower: ObjectId, session: ClientSession) {
   const c = await cols();
-  const members = await c.members.find({ organizationId: orgId, status: "active" }, { session, projection: { balancePaise: 1 } }).toArray();
-  let weights = members.filter((m) => (m.balancePaise ?? 0) > 0).map((m) => ({ id: m._id.toHexString(), w: m.balancePaise! }));
-  if (weights.length === 0) weights = members.map((m) => ({ id: m._id.toHexString(), w: 1 }));
+  const members = await c.members.find({ organizationId: orgId, status: "active" }, { session, projection: { haptaShares: 1, joining: 1, balancePaise: 1 } }).toArray();
+  const saves = await saversOf(orgId, session);
+  const holders = members.filter((m) => m.joining?.status !== "due" && saves(m));
+  let weights = (holders.length ? holders : members).map((m) => ({ id: m._id.toHexString(), w: m.haptaShares ?? 1 }));
   if (weights.length === 0) weights = [{ id: borrower.toHexString(), w: 1 }];
   return splitByWeight(amount, weights);
 }
@@ -403,19 +415,34 @@ export const LoanPaymentSchema = z
   .object({
     interestAmount: money({ allowZero: true }).default(0),
     principalAmount: money({ allowZero: true }).default(0),
+    /** round-off: the few rupees of interest let off, so what is received settles all that is due */
+    waive: money({ allowZero: true }).optional(),
     date: dateOnly,
     note: optText(300),
     accountId: z.string().optional(),
     method: z.string().refine(isSupportedMethod, UNSUPPORTED_METHOD_MESSAGE).default("cash"),
     reference: optText(100),
     idempotencyKey,
+    /** the person was told it looks already recorded, and says it is a second payment */
+    confirmDuplicate: z.boolean().optional(),
   })
   .refine((v) => v.interestAmount > 0 || v.principalAmount > 0, { message: "Enter the interest and/or upad amount received", path: ["interestAmount"] });
 
-export async function receiveFundLoanPayment(ctx: OrgContext, loanId: ObjectId, input: z.infer<typeof LoanPaymentSchema>) {
+/** Whose upad it is. */
+export async function borrowerOf(ctx: OrgContext, loanId: ObjectId) {
+  const loan = await (await cols()).fundLoans.findOne({ _id: loanId, organizationId: ctx.orgId }, { projection: { memberId: 1 } });
+  if (!loan) throw notFound("Upad");
+  return loan.memberId;
+}
+
+export async function receiveFundLoanPayment(ctx: OrgContext, loanId: ObjectId, input: z.infer<typeof LoanPaymentSchema>, guard?: SaveGuard) {
   const c = await cols();
   const prior = await c.fundLoanPayments.findOne({ organizationId: ctx.orgId, idempotencyKey: input.idempotencyKey });
-  if (prior) return { payment: prior, duplicate: true };
+  if (prior) {
+    const interest = prior.interestPaise + (prior.advanceAddedPaise ?? 0);
+    assertSameEntry(ctx, prior.loanId.equals(loanId) && interest === input.interestAmount && prior.principalPaise === input.principalAmount, interest + prior.principalPaise);
+    return { payment: prior, duplicate: true };
+  }
   const loan = await c.fundLoans.findOne({ _id: loanId, organizationId: ctx.orgId });
   if (!loan) throw notFound("Upad");
   if (loan.status !== "active") throw badRequest(`This upad is ${loan.status}`);
@@ -437,6 +464,7 @@ export async function receiveFundLoanPayment(ctx: OrgContext, loanId: ObjectId, 
 
   try {
     const payment = await withTransaction(async (session) => {
+      if (guard) await guard(session);
       const account = await requireAccount(ctx.orgId, accountId!, session);
       const id = new ObjectId();
 
@@ -449,6 +477,7 @@ export async function receiveFundLoanPayment(ctx: OrgContext, loanId: ObjectId, 
       if (input.interestAmount > 0) {
         const dues = await c.fundLoanDues.find({ organizationId: ctx.orgId, loanId: loan._id }, { session }).sort({ period: 1 }).toArray();
         const unpaid = dues.reduce((s, d) => s + d.interestPaise - d.paidPaise, 0);
+        if (input.waive) checkWaive(input.waive, input.interestAmount, unpaid);
         if (input.interestAmount > unpaid) {
           const ahead = aheadLimit([loan]);
           if (ahead === 0) throw badRequest(unpaid === 0 ? "No interest is due on this upad right now" : `Only ${formatMoney(unpaid, ctx.org.settings.currency)} interest is due on this upad`);
@@ -473,6 +502,9 @@ export async function receiveFundLoanPayment(ctx: OrgContext, loanId: ObjectId, 
           left -= take;
         }
       }
+      const waivers = input.waive && input.interestAmount > 0 ? await waiveRest(ctx.orgId, [loan], input.waive, session) : [];
+      const waivedPaise = waivers.reduce((s, w) => s + w.amountPaise, 0);
+      const waivedText = waivedPaise ? `${formatMoney(waivedPaise, ctx.org.settings.currency)} waived` : "";
       const shared = applied - credited;
 
       // principal returned
@@ -515,7 +547,7 @@ export async function receiveFundLoanPayment(ctx: OrgContext, loanId: ObjectId, 
           org: ctx.org,
           type: "fund_loan_payment",
           date: input.date,
-          description: `${member?.name ?? "Member"} — upad ${number}: ${[applied ? `interest ${formatMoney(applied, ctx.org.settings.currency)}${periodText ? ` (${periodText})` : ""}` : "", extra ? `${formatMoney(extra, ctx.org.settings.currency)} kept as advance` : "", input.principalAmount ? `upad returned ${formatMoney(input.principalAmount, ctx.org.settings.currency)}` : ""].filter(Boolean).join(", ")}`,
+          description: `${member?.name ?? "Member"} — upad ${number}: ${[applied ? `interest ${formatMoney(applied, ctx.org.settings.currency)}${periodText ? ` (${periodText})` : ""}` : "", extra ? `${formatMoney(extra, ctx.org.settings.currency)} kept as advance` : "", waivedText, input.principalAmount ? `upad returned ${formatMoney(input.principalAmount, ctx.org.settings.currency)}` : ""].filter(Boolean).join(", ")}`,
           lines,
           createdBy: ctx.user._id,
           memberId: loan.memberId,
@@ -557,7 +589,7 @@ export async function receiveFundLoanPayment(ctx: OrgContext, loanId: ObjectId, 
           method: input.method,
           reference: input.reference,
           lines: [
-            ...(applied ? [{ description: `Upad ${number} interest${periodText ? ` — ${periodText}` : ""}`, amountPaise: applied }] : []),
+            ...(applied ? [{ description: `Upad ${number} interest${periodText ? ` — ${periodText}` : ""}${waivedText ? ` (${waivedText})` : ""}`, amountPaise: applied }] : []),
             ...(extra ? [{ description: "Advance for the next upad interest", amountPaise: extra }] : []),
             ...(input.principalAmount ? [{ description: `Upad ${number} amount returned`, amountPaise: input.principalAmount }] : []),
           ],
@@ -584,9 +616,11 @@ export async function receiveFundLoanPayment(ctx: OrgContext, loanId: ObjectId, 
         recordedBy: ctx.user._id,
         createdAt: new Date(),
         ...(extra ? { advanceAddedPaise: extra } : {}),
+        ...(waivedPaise ? { waivedPaise, waivers } : {}),
       };
       await c.fundLoanPayments.insertOne(doc, { session });
       await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "fundLoan.payment", entityType: "fundLoan", entityId: loan._id, after: { paymentId: id, interestPaise: applied, advanceAddedPaise: extra, principalPaise: input.principalAmount, periods } }, session);
+      await auditWaive(ctx.orgId, ctx.user._id, loan.memberId, id, waivers, session);
       return doc;
     });
     const fresh = (await c.fundLoans.findOne({ _id: loan._id }))!;
@@ -636,6 +670,7 @@ export async function reverseFundLoanPayment(ctx: OrgContext, paymentId: ObjectI
       }
     }
     const rev = await reverseTransaction(ctx.org, p.transactionId, reasonText, ctx.user._id, today, session);
+    await undoWaivers(p.waivers, session);
     for (const a of p.allocations) {
       await c.fundLoanDues.updateOne({ _id: a.dueId }, { $inc: { paidPaise: -a.amountPaise }, $set: { updatedAt: new Date() } }, { session });
     }

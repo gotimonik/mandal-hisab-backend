@@ -98,7 +98,7 @@ describe("upad in fixed installments", () => {
     expect(d.installments.paidCount).toBe(0);
     expect(d.installments.duePaise).toBe(0);
     // returning ₹2,000 more pays the first installment
-    await ok(post(`/fund-loans/${old._id}/payments`, { principalAmount: "2000", date: todayIST(), idempotencyKey: uniq("flp") }));
+    await ok(post(`/fund-loans/${old._id}/payments`, { principalAmount: "2000", date: todayIST(), confirmDuplicate: true, idempotencyKey: uniq("flp") }));
     expect((await get(`/fund-loans/${old._id}`)).installments.paidCount).toBe(1);
     // stop → back to returning any time
     await ok(post(`/fund-loans/${old._id}/installments/stop`, {}));

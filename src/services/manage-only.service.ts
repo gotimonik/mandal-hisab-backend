@@ -5,6 +5,7 @@ import { audit } from "@/lib/audit";
 import { badRequest, conflict, forbidden } from "@/lib/errors";
 import type { OrgContext } from "@/lib/auth";
 import { optText } from "@/validators/common";
+import { dropMemberRecord, moneyOn } from "./member-remove.service";
 import { updateMembership } from "./organization.service";
 
 /**
@@ -25,32 +26,6 @@ async function ownRecord(ctx: OrgContext) {
   return c.members.findOne({ _id: ctx.membership.memberId, organizationId: ctx.orgId });
 }
 
-/** What money (if any) the member record has: anything here means it can't simply be deleted. */
-async function moneyOn(ctx: OrgContext, memberId: NonNullable<OrgContext["membership"]["memberId"]>) {
-  const c = await cols();
-  const q = { organizationId: ctx.orgId, memberId };
-  const one = { limit: 1 };
-  const [ledger, payments, upads, loans, withdrawals, claims, paidHapta, txns, donations] = await Promise.all([
-    c.memberLedger.countDocuments(q, one),
-    c.payments.countDocuments(q, one),
-    c.fundLoans.countDocuments(q, one),
-    c.loans.countDocuments(q, one),
-    c.withdrawals.countDocuments(q, one),
-    c.upadPaymentClaims.countDocuments({ ...q, status: "pending" }, one),
-    c.installments.countDocuments({ ...q, $or: [{ paidPaise: { $gt: 0 } }, { penaltyPaidPaise: { $gt: 0 } }] }, one),
-    c.financialTransactions.countDocuments(q, one),
-    c.donations.countDocuments(q, one),
-  ]);
-  const out: string[] = [];
-  if (paidHapta || payments) out.push("hapta paid");
-  if (ledger || txns) out.push("savings entries");
-  if (upads || loans) out.push("upad");
-  if (withdrawals) out.push("withdrawals");
-  if (claims) out.push("an upad payment waiting to be checked");
-  if (donations) out.push("donations");
-  return out;
-}
-
 export async function manageOnlyStatus(ctx: OrgContext) {
   const managing = MANAGING_ROLES.has(ctx.membership.role);
   const m = await ownRecord(ctx);
@@ -58,7 +33,7 @@ export async function manageOnlyStatus(ctx: OrgContext) {
   let money: string[] = [];
   if (!managing) blockers.push("Only an admin or manager can manage a Mandal without being a member");
   if (m && m.status !== "left") {
-    money = await moneyOn(ctx, m._id);
+    money = await moneyOn(ctx.orgId, m._id);
     if (money.length) {
       blockers.push(`Your member record has ${money.join(", ")}. Settle it first with "Leave the Mandal" on your member page — then you can stay on only to manage.`);
     }
@@ -87,7 +62,6 @@ export async function becomeManageOnly(ctx: OrgContext, input: z.infer<typeof Ma
   if (st.blockers.length) throw conflict(st.blockers[0]);
   const c = await cols();
   const m = (await ownRecord(ctx))!;
-  const q = { organizationId: ctx.orgId, memberId: m._id };
   const now = new Date();
   await withTransaction(async (session) => {
     // unlink first: a second (or concurrent) request finds no record and stops
@@ -95,11 +69,7 @@ export async function becomeManageOnly(ctx: OrgContext, input: z.infer<typeof Ma
     if (r.modifiedCount !== 1) throw conflict("This was already done — reload the page");
     if (st.action === "delete") {
       // no money on it: the record, its unpaid hapta months and enrolments go
-      await c.installments.deleteMany(q, { session });
-      await c.memberSchemeEnrollments.deleteMany(q, { session });
-      await c.upadRequests.deleteMany(q, { session });
-      await c.upadPaymentClaims.deleteMany(q, { session });
-      await c.members.deleteOne({ _id: m._id, organizationId: ctx.orgId }, { session });
+      await dropMemberRecord(ctx.orgId, m._id, session);
     } else {
       // left the Mandal: the record stays as history, without the login
       await c.members.updateOne({ _id: m._id }, { $set: { userId: null, updatedAt: now } }, { session });

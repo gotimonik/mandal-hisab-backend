@@ -6,7 +6,7 @@ import { cols } from "@/lib/collections";
 import { withTransaction } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { badRequest, conflict, forbidden, isDuplicateKeyError, notFound } from "@/lib/errors";
-import { todayIn } from "@/lib/dates";
+import { formatIndianDate, monthLabel, todayIn } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
 import type { OrganizationDoc, PaymentAllocation, PaymentDoc, PaymentKind } from "@/types/models";
 import { dateOnly, idempotencyKey, money, optText, reason } from "@/validators/common";
@@ -16,6 +16,7 @@ import { cancelReceiptFor, issueReceipt } from "./receipt.service";
 import { requireAccount } from "./account.service";
 import { notifyMember, notifyRoles } from "./notification.service";
 import { copy } from "./notification-copy";
+import { assertNotRepeated, assertSameEntry, type SaveGuard } from "./collect-guard.service";
 import { assertUtrUnused, normalizeUtr, upiPayInfo } from "./upi.service";
 import { assertMethodEnabled, UTR_PATTERN } from "@/lib/org-defaults";
 
@@ -37,6 +38,8 @@ export const RecordPaymentSchema = z
     eventName: optText(120),
     notes: optText(500),
     idempotencyKey,
+    /** the person was told it looks already recorded, and says it is a second payment */
+    confirmDuplicate: z.boolean().optional(),
   })
   .superRefine((v, ctx) => {
     if (v.kind === "hapta" && !v.memberId) ctx.addIssue({ code: "custom", path: ["memberId"], message: "Select the member" });
@@ -53,9 +56,17 @@ export const MemberPaymentRequestSchema = z.object({
   schemeId: z.string().optional().nullable(),
   notes: optText(500),
   idempotencyKey,
+  /** the hapta due is already paid, and the member says this is for the coming months */
+  advance: z.boolean().optional(),
+  /** told it is already reported or recorded, the member says it is another payment */
+  confirmDuplicate: z.boolean().optional(),
 });
 
-export const VerifySchema = z.object({ accountId: z.string().optional() });
+export const VerifySchema = z.object({
+  accountId: z.string().optional(),
+  /** the person was told it looks already recorded, and says it is a second payment */
+  confirmDuplicate: z.boolean().optional(),
+});
 export const ReverseSchema = z.object({ reason, mode: z.enum(["reversal", "refund"]).default("reversal") });
 
 export const PaymentListQuery = z.object({
@@ -147,21 +158,34 @@ async function staffUpiReference(orgId: ObjectId, method: string, reference: str
   return utr;
 }
 
+/**
+ * UPI money goes into the UPI account, never the cash box: a form left on its first account (cash)
+ * with UPI picked would otherwise mix the two.
+ */
+async function receivingAccount(ctx: OrgContext, accountId: string, method: string) {
+  const account = await requireAccount(ctx.orgId, accountId);
+  const upi = ctx.org.settings.upi?.accountId;
+  return method === "upi" && account.type === "cash" && upi ? requireAccount(ctx.orgId, upi) : account;
+}
+
 async function findByKey(orgId: ObjectId, key: string) {
   const c = await cols();
   return c.payments.findOne({ organizationId: orgId, idempotencyKey: key });
 }
 
-export async function recordPayment(ctx: OrgContext, input: z.infer<typeof RecordPaymentSchema>) {
+export async function recordPayment(ctx: OrgContext, input: z.infer<typeof RecordPaymentSchema>, guard?: SaveGuard) {
   assertMethod(ctx.org, input.method);
   assertMonthOpen(ctx.org, input.date);
   const existing = await findByKey(ctx.orgId, input.idempotencyKey);
-  if (existing) return { payment: existing, duplicate: true };
+  if (existing) {
+    assertSameEntry(ctx, existing.amountPaise === input.amount && (existing.memberId?.toHexString() ?? null) === (input.memberId || null), existing.amountPaise);
+    return { payment: existing, duplicate: true };
+  }
   input = { ...input, reference: await staffUpiReference(ctx.orgId, input.method, input.reference) };
 
   const member = await resolveMember(ctx.orgId, input.memberId);
   if (member && member.status !== "active" && input.kind === "hapta") throw badRequest("Member is not active");
-  const account = await requireAccount(ctx.orgId, input.accountId);
+  const account = await receivingAccount(ctx, input.accountId, input.method);
   const schemeId = input.schemeId && ObjectId.isValid(input.schemeId) ? new ObjectId(input.schemeId) : null;
 
   let allocations: PaymentAllocation[] = [];
@@ -207,6 +231,7 @@ export async function recordPayment(ctx: OrgContext, input: z.infer<typeof Recor
   };
   try {
     const payment = await withTransaction(async (session) => {
+      if (guard) await guard(session);
       await cols().then((c) => c.payments.insertOne(doc, { session }));
       await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "payment.record", entityType: "payment", entityId: doc._id, after: { amountPaise: doc.amountPaise, kind: doc.kind, memberId: doc.memberId } }, session);
       if (autoVerify) return verifyInSession(ctx, doc._id, undefined, session);
@@ -229,6 +254,62 @@ export async function recordPayment(ctx: OrgContext, input: z.infer<typeof Recor
     }
     throw e;
   }
+}
+
+/** Hapta a member owes up to the end of this month (one scheme, or all), by member id. */
+async function haptaDueNow(ctx: OrgContext, memberIds: ObjectId[], schemeId?: ObjectId | null) {
+  const c = await cols();
+  const today = todayIn(ctx.org.settings.timezone);
+  const monthEnd = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0));
+  const open = await c.installments
+    .find(
+      { organizationId: ctx.orgId, memberId: { $in: memberIds }, state: "active", ...(schemeId ? { schemeId } : {}), $expr: { $lt: [{ $add: ["$paidPaise", "$penaltyPaidPaise"] }, { $add: ["$amountPaise", "$penaltyPaise"] }] } },
+      { projection: { memberId: 1, schemeId: 1, dueDate: 1, periodLabel: 1, amountPaise: 1, penaltyPaise: 1, paidPaise: 1, penaltyPaidPaise: 1 } },
+    )
+    .sort({ dueDate: 1, sequence: 1 })
+    .toArray();
+  const paidIn = await c.installments
+    .aggregate<{ _id: { m: ObjectId; s: ObjectId } }>([{ $match: { organizationId: ctx.orgId, memberId: { $in: memberIds }, paidPaise: { $gt: 0 } } }, { $group: { _id: { m: "$memberId", s: "$schemeId" } } }])
+    .toArray();
+  return (memberId: ObjectId, scheme?: ObjectId | null) => {
+    const mine = open.filter((i) => i.memberId.equals(memberId) && (!scheme || i.schemeId.equals(scheme)));
+    return {
+      duePaise: mine.filter((i) => i.dueDate <= monthEnd).reduce((s, i) => s + i.amountPaise + i.penaltyPaise - i.paidPaise - i.penaltyPaidPaise, 0),
+      /** the month a payment made now would go to */
+      nextLabel: mine[0]?.periodLabel ?? null,
+      /** some hapta was paid (nothing due in a scheme that hasn't begun isn't "already paid") */
+      paidBefore: paidIn.some((x) => x._id.m.equals(memberId) && (!scheme || x._id.s.equals(scheme))),
+    };
+  };
+}
+
+/**
+ * Before a member's report is saved: is this hapta already paid (an admin entered it), or already
+ * reported? Then they are asked, so it doesn't sit in the pending list to be counted twice.
+ * Returns whether it is hapta in advance.
+ */
+async function checkMemberReport(ctx: OrgContext, memberId: ObjectId, schemeId: ObjectId | null, input: z.infer<typeof MemberPaymentRequestSchema>): Promise<boolean> {
+  const c = await cols();
+  const ask = (message: string) => {
+    throw conflict(message, { code: "DUPLICATE_SUSPECTED" });
+  };
+  const cur = ctx.org.settings.currency;
+  const sameScheme = (s?: ObjectId | null) => !schemeId || !s || s.equals(schemeId);
+  const { duePaise, paidBefore } = (await haptaDueNow(ctx, [memberId], schemeId))(memberId);
+  if (input.confirmDuplicate) return duePaise === 0;
+  const waiting = (await c.payments.find({ organizationId: ctx.orgId, memberId, kind: "hapta", status: "pending", source: "member_request" }).sort({ createdAt: -1 }).toArray()).filter((p) => sameScheme(p.schemeId));
+  const again = waiting.find((p) => p.amountPaise === input.amount) ?? (duePaise > 0 && waiting.reduce((s, p) => s + p.amountPaise, 0) >= duePaise ? waiting[0] : undefined);
+  if (again) ask(`You have already reported paying ${formatMoney(again.amountPaise, cur)} on ${formatIndianDate(again.date)}, and it is waiting to be verified. Send this only if it is another payment.`);
+  if (duePaise === 0) {
+    if (!input.advance && paidBefore) {
+      const last = (await c.payments.find({ organizationId: ctx.orgId, memberId, kind: "hapta", status: "verified" }).sort({ date: -1, createdAt: -1 }).limit(20).toArray()).find((p) => sameScheme(p.schemeId));
+      ask(`Your hapta up to ${monthLabel(todayIn(ctx.org.settings.timezone))} is already paid${last ? ` (${formatMoney(last.amountPaise, cur)} on ${formatIndianDate(last.date)})` : ""}. Send this only if you paid again, in advance for the coming months.`);
+    }
+    return true;
+  }
+  // still owes something, but this very payment is already entered
+  await assertNotRepeated(ctx, { memberId, date: input.date, key: input.idempotencyKey, payment: { kind: "hapta", amountPaise: input.amount, schemeId }, verifying: true });
+  return false;
 }
 
 /** A member submits "I have paid" information for staff verification. */
@@ -259,6 +340,7 @@ export async function submitMemberPaymentRequest(ctx: OrgContext, input: z.infer
     if (!inScheme) throw notFound("Scheme");
   }
   const allocations = isHapta ? await autoAllocate(ctx.orgId, memberId, input.amount, schemeId, undefined, ctx.org.settings.currency) : [];
+  const advance = isHapta && (await checkMemberReport(ctx, memberId, schemeId, input));
   const c = await cols();
   const member = await c.members.findOne({ _id: memberId, organizationId: ctx.orgId });
   const now = new Date();
@@ -279,6 +361,7 @@ export async function submitMemberPaymentRequest(ctx: OrgContext, input: z.infer
     notes: input.notes,
     status: "pending",
     source: "member_request",
+    ...(advance ? { advance: true } : {}),
     idempotencyKey: input.idempotencyKey,
     recordedBy: ctx.user._id,
     createdAt: now,
@@ -464,7 +547,14 @@ async function afterVerify(ctx: OrgContext, p: PaymentDoc) {
 }
 
 export async function verifyPayment(ctx: OrgContext, id: ObjectId, input: z.infer<typeof VerifySchema>) {
-  const p = await withTransaction((session) => verifyInSession(ctx, id, input.accountId, session));
+  const p = await withTransaction(async (session) => {
+    // what a member reported may have been entered by an admin too (the cash box at the meeting)
+    if (!input.confirmDuplicate) {
+      const doc = await (await cols()).payments.findOne({ _id: id, organizationId: ctx.orgId, status: "pending", source: "member_request" }, { session });
+      if (doc?.memberId) await assertNotRepeated(ctx, { memberId: doc.memberId, date: doc.date, key: doc.idempotencyKey, payment: { kind: doc.kind, amountPaise: doc.amountPaise, schemeId: doc.schemeId, eventName: doc.eventName }, verifying: true }, session);
+    }
+    return verifyInSession(ctx, id, input.accountId, session);
+  });
   await afterVerify(ctx, p);
   return p;
 }
@@ -535,6 +625,36 @@ export async function reversePayment(ctx: OrgContext, id: ObjectId, input: z.inf
   return result;
 }
 
+interface AlreadyPaid {
+  /** the payment already entered; null when it was paid some other way (e.g. brought-in hisab) */
+  payment: { amountPaise: number; date: Date; by: string | null } | null;
+  /** nothing is due up to this month: verifying would pay this coming month in advance */
+  advanceFor: string | null;
+}
+
+/** Reported hapta waiting to be verified that seems already paid: nothing is due any more, or the same payment is entered. */
+async function alreadyPaidFor(ctx: OrgContext, items: PaymentDoc[]) {
+  const out = new Map<string, AlreadyPaid>();
+  const waiting = items.filter((p) => p.status === "pending" && p.source === "member_request" && p.kind === "hapta" && p.memberId);
+  if (!waiting.length) return out;
+  const c = await cols();
+  const ids = waiting.map((p) => p.memberId!);
+  const [due, paid] = await Promise.all([
+    haptaDueNow(ctx, ids),
+    c.payments.find({ organizationId: ctx.orgId, memberId: { $in: ids }, kind: "hapta", status: "verified" }, { projection: { memberId: 1, schemeId: 1, amountPaise: 1, date: 1, recordedBy: 1 } }).sort({ date: -1, createdAt: -1 }).limit(1000).toArray(),
+  ]);
+  const users = await c.users.find({ _id: { $in: paid.map((p) => p.recordedBy) } }, { projection: { name: 1 } }).toArray();
+  for (const p of waiting) {
+    const { duePaise, nextLabel, paidBefore } = due(p.memberId!, p.schemeId);
+    const mine = paid.filter((x) => x.memberId!.equals(p.memberId!) && (!p.schemeId || !x.schemeId || x.schemeId.equals(p.schemeId)));
+    const same = mine.find((x) => x.amountPaise === p.amountPaise && x.date.getTime() === p.date.getTime());
+    if (!same && (duePaise > 0 || !paidBefore)) continue;
+    const hit = same ?? mine[0];
+    out.set(p._id.toHexString(), { payment: hit ? { amountPaise: hit.amountPaise, date: hit.date, by: users.find((u) => u._id.equals(hit.recordedBy))?.name ?? null } : null, advanceFor: duePaise === 0 ? nextLabel : null });
+  }
+  return out;
+}
+
 export async function listPayments(ctx: OrgContext, q: z.infer<typeof PaymentListQuery>, restrictMemberId?: ObjectId) {
   const c = await cols();
   const filter: Record<string, unknown> = { organizationId: ctx.orgId };
@@ -554,8 +674,9 @@ export async function listPayments(ctx: OrgContext, q: z.infer<typeof PaymentLis
   ]);
   const accounts = await c.financialAccounts.find({ organizationId: ctx.orgId }, { projection: { name: 1 } }).toArray();
   const am = new Map(accounts.map((a) => [a._id.toHexString(), a.name]));
+  const already = restrictMemberId ? new Map<string, AlreadyPaid>() : await alreadyPaidFor(ctx, items);
   return {
-    items: items.map((p) => ({ ...p, accountName: p.accountId ? am.get(p.accountId.toHexString()) ?? null : null })),
+    items: items.map((p) => ({ ...p, accountName: p.accountId ? am.get(p.accountId.toHexString()) ?? null : null, alreadyPaid: already.get(p._id.toHexString()) ?? null })),
     total,
     totalAmountPaise: sum[0]?.t ?? 0,
     page: q.page,

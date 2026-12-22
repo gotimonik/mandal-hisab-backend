@@ -98,6 +98,7 @@ async function unitFor(ctx: OrgContext, t: FinancialTransactionDoc, why: string)
         undo: reversed ? null : () => (group ? reverseInterestPayment(ctx, group._id, why) : reverseFundLoanPayment(ctx, sid!, why)),
         drop: async (s) => {
           await c.fundLoanPayments.deleteMany({ _id: { $in: ids }, organizationId: ctx.orgId }, { session: s });
+          await c.auditLogs.deleteMany({ organizationId: ctx.orgId, action: "upadInterest.waive", "after.paymentId": sid! } as never, { session: s });
           if (group) await c.upadInterestPayments.deleteOne({ _id: group._id, organizationId: ctx.orgId }, { session: s });
         },
       };
@@ -130,6 +131,7 @@ async function unitFor(ctx: OrgContext, t: FinancialTransactionDoc, why: string)
               },
         drop: async (s) => {
           await c.fundLoanPayments.deleteMany({ _id: { $in: payIds }, organizationId: ctx.orgId }, { session: s });
+          await c.auditLogs.deleteMany({ organizationId: ctx.orgId, action: "upadInterest.waive", "after.paymentId": { $in: [...payIds, ...groups] } } as never, { session: s });
           if (groups.length) await c.upadInterestPayments.deleteMany({ _id: { $in: groups }, organizationId: ctx.orgId }, { session: s });
           await c.fundLoanDues.deleteMany({ loanId: loan._id, organizationId: ctx.orgId }, { session: s });
           await c.fundLoans.deleteOne({ _id: loan._id, organizationId: ctx.orgId }, { session: s });

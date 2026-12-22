@@ -593,6 +593,8 @@ export interface PaymentDoc extends Timestamps {
   attachments?: AttachmentRef[];
   status: "pending" | "verified" | "rejected" | "reversed";
   source: "staff" | "member_request";
+  /** a member's report made when nothing was due: they said it is hapta for the coming months */
+  advance?: boolean;
   idempotencyKey: string;
   recordedBy: Id;
   verifiedBy?: Id;
@@ -974,8 +976,11 @@ export interface FundLoanDueDoc {
   days?: number;
   cycleDays?: number;
   monthlyRate: string;
+  /** what has to be paid: the month's interest less anything waived */
   interestPaise: number;
   paidPaise: number;
+  /** let off when the interest was collected as a round amount (₹1,052.80 → ₹1,050); already taken off interestPaise */
+  waivedPaise?: number;
   /**
    * Brought forward from a paper hisab where this interest was already added to members' savings:
    * when it is paid it only adds to cash (Cr opening equity) — it is not shared out again.
@@ -983,6 +988,14 @@ export interface FundLoanDueDoc {
   inSavings?: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** Interest let off with a payment, month by month: put back when the payment is reversed. */
+export interface InterestWaiver {
+  dueId: Id;
+  loanId: Id;
+  period: string;
+  amountPaise: number;
 }
 
 export interface FundLoanPaymentDoc {
@@ -1012,6 +1025,10 @@ export interface FundLoanPaymentDoc {
   groupId?: Id | null;
   /** Interest paid beyond what was due, kept as the member's upad advance. */
   advanceAddedPaise?: number;
+  /** Interest waived on this upad to collect a round amount. */
+  waivedPaise?: number;
+  /** what was waived (a payment for several upads keeps it on its UpadInterestPaymentDoc) */
+  waivers?: InterestWaiver[];
 }
 
 /**
@@ -1032,6 +1049,9 @@ export interface UpadInterestPaymentDoc {
   interestPaise: number;
   advanceUsedPaise: number;
   advanceAddedPaise: number;
+  /** interest waived to collect a round amount */
+  waivedPaise?: number;
+  waivers?: InterestWaiver[];
   loanPaymentIds: Id[];
   accountId: Id | null;
   method?: string;

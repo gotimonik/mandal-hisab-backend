@@ -22,9 +22,11 @@ import * as interest from "@/services/member-interest.service";
 import * as wd from "@/services/withdrawal.service";
 import * as cash from "@/services/cashbook.service";
 import * as fl from "@/services/fund-loan.service";
+import * as reshare from "@/services/interest-reshare.service";
 import * as ur from "@/services/upad-request.service";
 import * as ui from "@/services/upad-interest.service";
 import * as mp from "@/services/member-payments.service";
+import { guardFor } from "@/services/collect-guard.service";
 import * as collect from "@/services/member-collect.service";
 import * as orgService from "@/services/organization.service";
 import * as meetings from "@/services/meeting.service";
@@ -162,6 +164,9 @@ export function registerSavingsRoutes(r: Router) {
     const ctx = await req.org("installments.view");
     return fl.fundLoanMonth(ctx, req.query.get("month") ?? undefined);
   });
+  /* interest shared before it went by hapta shares: see and put right (admin) */
+  r.get("/orgs/:orgId/fund-loans/reshare", async (req) => reshare.reshareInterestPreview(await req.org("org.settings.manage")));
+  r.post("/orgs/:orgId/fund-loans/reshare", async (req) => reshare.reshareInterest(await req.org("org.settings.manage", W), await req.body(reshare.ReshareSchema)));
   r.get("/orgs/:orgId/fund-loans/:id", async (req) => {
     const ctx = await req.org("self.view");
     const restrict = ctx.can("members.view") ? undefined : (ctx.membership.memberId ?? null);
@@ -169,7 +174,10 @@ export function registerSavingsRoutes(r: Router) {
   });
   r.post("/orgs/:orgId/fund-loans/:id/payments", async (req) => {
     const ctx = await req.org("payments.record", W);
-    const res = await fl.receiveFundLoanPayment(ctx, parseObjectId(req.params.id, "Upad"), enabledMethod(ctx, await req.body(fl.LoanPaymentSchema)));
+    const loanId = parseObjectId(req.params.id, "Upad");
+    const b = enabledMethod(ctx, await req.body(fl.LoanPaymentSchema));
+    const memberId = await fl.borrowerOf(ctx, loanId);
+    const res = await fl.receiveFundLoanPayment(ctx, loanId, b, guardFor(ctx, { memberId, date: b.date, key: b.idempotencyKey, interest: { amountPaise: b.interestAmount, loanId }, principal: { amountPaise: b.principalAmount, loanId } }, b.confirmDuplicate));
     // the member may have reported this same payment: close their claim so it isn't verified twice
     const settledClaimId = res.duplicate ? null : await mp.settleMatchingClaim(ctx, res.payment);
     return { ...res, settledClaimId };
@@ -183,7 +191,9 @@ export function registerSavingsRoutes(r: Router) {
   r.get("/orgs/:orgId/members/:memberId/upad-interest", async (req) => ui.memberUpadInterest(await req.org("members.view"), parseObjectId(req.params.memberId, "Member")));
   r.post("/orgs/:orgId/members/:memberId/upad-interest", async (req) => {
     const ctx = await req.org("payments.record", W);
-    return ui.receiveMemberInterest(ctx, parseObjectId(req.params.memberId, "Member"), enabledMethod(ctx, await req.body(ui.MemberInterestPaymentSchema)));
+    const memberId = parseObjectId(req.params.memberId, "Member");
+    const b = enabledMethod(ctx, await req.body(ui.MemberInterestPaymentSchema));
+    return ui.receiveMemberInterest(ctx, memberId, b, ctx.user._id, guardFor(ctx, { memberId, date: b.date, key: b.idempotencyKey, interest: { amountPaise: b.amount } }, b.confirmDuplicate));
   });
   r.post("/orgs/:orgId/upad-interest-payments/:id/reverse", async (req) => {
     const b = await req.body(z.object({ reason }));

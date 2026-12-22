@@ -28,7 +28,7 @@ const dash = (o: Mandal) => ok(api("GET", `/orgs/${o.orgId}/dashboard`, { token:
 const pay = (o: Mandal, loanId: string, body: Record<string, unknown>) => api("POST", `/orgs/${o.orgId}/fund-loans/${loanId}/payments`, { token: o.admin.token, body: { idempotencyKey: uniq("flp"), ...body } });
 
 describe("splitting interest among members", () => {
-  it("shares exactly, in proportion to savings", () => {
+  it("splits exactly by weight", () => {
     const s = splitByWeight(30_000, [{ id: "a", w: 100_000 }, { id: "b", w: 100_000 }, { id: "c", w: 100_000 }, { id: "d", w: 100_000 }, { id: "e", w: 100_000 }]);
     expect([...s.values()]).toEqual([6_000, 6_000, 6_000, 6_000, 6_000]);
     const u = splitByWeight(100, [{ id: "a", w: 1 }, { id: "b", w: 1 }, { id: "c", w: 1 }]);

@@ -102,6 +102,8 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
     haptaEarlier: number;
     interest: number;
     interestEarlier: number;
+    /** interest already due (not worked out for days still to come): only this can be rounded off */
+    interestDue: number;
     installment: number;
     installmentEarlier: number;
     projectedInterest: Map<string, number>;
@@ -112,7 +114,7 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
   const acc = new Map<string, Acc>();
   const get = (id: string) => {
     let a = acc.get(id);
-    if (!a) acc.set(id, (a = { hapta: 0, haptaEarlier: 0, interest: 0, interestEarlier: 0, installment: 0, installmentEarlier: 0, projectedInterest: new Map(), haptaMonths: new Map(), interestMonths: new Map() }));
+    if (!a) acc.set(id, (a = { hapta: 0, haptaEarlier: 0, interest: 0, interestEarlier: 0, interestDue: 0, installment: 0, installmentEarlier: 0, projectedInterest: new Map(), haptaMonths: new Map(), interestMonths: new Map() }));
     return a;
   };
 
@@ -133,6 +135,7 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
     const owed = d.interestPaise - d.paidPaise;
     if (owed <= 0) continue;
     const a = get(d.memberId.toHexString());
+    a.interestDue += owed;
     if (d.period === target) a.interest += owed;
     else {
       a.interestEarlier += owed;
@@ -194,6 +197,7 @@ export async function collectionSheet(ctx: OrgContext, q: z.infer<typeof Collect
       installmentPaise: a.installment,
       haptaEarlierPaise: a.haptaEarlier,
       interestEarlierPaise: a.interestEarlier,
+      interestDuePaise: a.interestDue,
       installmentEarlierPaise: a.installmentEarlier,
       earlierPaise,
       /** the earlier months behind haptaEarlierPaise / interestEarlierPaise, oldest first */

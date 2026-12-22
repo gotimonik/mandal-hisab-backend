@@ -168,7 +168,7 @@ describe("payments", () => {
 
   it("concurrent payments never over-allocate installments", async () => {
     const { member } = await memberWithScheme(o, "1000", { numberOfInstallments: 3 });
-    const results = await Promise.all([1, 2, 3, 4, 5].map(() => pay(o, o.admin.token, member._id, "1000")));
+    const results = await Promise.all([1, 2, 3, 4, 5].map(() => pay(o, o.admin.token, member._id, "1000", uniq("pay"), { confirmDuplicate: true })));
     const succeeded = results.filter((r) => r.status === 200);
     expect(succeeded).toHaveLength(3);
     expect(results.filter((r) => r.status !== 200).every((r) => r.status === 400 || r.status === 409)).toBe(true);

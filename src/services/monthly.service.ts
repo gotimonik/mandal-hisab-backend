@@ -8,6 +8,7 @@ import { monthLabel, parseDateOnly, todayIn, utcAddDays, utcAddMonths } from "@/
 import type { OrgContext } from "@/lib/auth";
 import type { HaptaSchemeDoc } from "@/types/models";
 import { dateOnly, idempotencyKey, money, optText } from "@/validators/common";
+import { guardFor } from "./collect-guard.service";
 import { createScheme, enrollMembers, reviseAmount } from "./scheme.service";
 import { deriveStatus } from "./schedule";
 import { recordPayment } from "./payment.service";
@@ -464,18 +465,6 @@ export async function quickCollect(ctx: OrgContext, input: z.infer<typeof QuickC
   if (!retry && outstanding <= 0) throw badRequest("This month is already fully paid");
   if (!retry && input.amount > outstanding) throw badRequest(`Amount is more than the outstanding ${formatMoney(outstanding, ctx.org.settings.currency)} for ${inst.periodLabel}`);
 
-  if (!input.confirmDuplicate && !retry) {
-    const same = await c.payments.findOne({
-      organizationId: ctx.orgId,
-      status: { $in: ["verified", "pending"] },
-      date: input.date,
-      amountPaise: input.amount,
-      "allocations.installmentId": inst._id,
-      idempotencyKey: { $ne: input.idempotencyKey },
-    });
-    if (same) throw new AppError("CONFLICT", `A payment of ${formatMoney(input.amount, ctx.org.settings.currency)} on this date is already recorded for this month. Confirm if this is a second payment.`, { code: "DUPLICATE_SUSPECTED" });
-  }
-
   let accountId = input.accountId;
   if (!accountId) {
     const cash = await c.financialAccounts.findOne({ organizationId: ctx.orgId, type: "cash", isActive: true }, { sort: { createdAt: 1 } });
@@ -483,6 +472,8 @@ export async function quickCollect(ctx: OrgContext, input: z.infer<typeof QuickC
     accountId = cash._id.toHexString();
   }
   const penalty = Math.min(input.amount, inst.penaltyPaise - inst.penaltyPaidPaise);
+  // already collected here, by someone else, or reported by the member? (collect-guard)
+  const guard = guardFor(ctx, { memberId: inst.memberId, date: input.date, key: input.idempotencyKey, payment: { kind: "hapta", amountPaise: input.amount, schemeId: inst.schemeId, installmentId: inst._id } }, input.confirmDuplicate);
   return recordPayment(ctx, {
     kind: "hapta",
     memberId: inst.memberId.toHexString(),
@@ -497,5 +488,5 @@ export async function quickCollect(ctx: OrgContext, input: z.infer<typeof QuickC
     eventName: undefined,
     notes: input.note,
     idempotencyKey: input.idempotencyKey,
-  });
+  }, guard);
 }

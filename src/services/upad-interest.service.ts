@@ -7,10 +7,11 @@ import { audit } from "@/lib/audit";
 import { badRequest, conflict, isDuplicateKeyError, notFound } from "@/lib/errors";
 import { todayIn } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
-import type { FinancialAccountDoc, FundLoanDoc, FundLoanPaymentDoc, OrganizationDoc, UpadInterestPaymentDoc } from "@/types/models";
+import type { FinancialAccountDoc, FundLoanDoc, FundLoanPaymentDoc, InterestWaiver, OrganizationDoc, UpadInterestPaymentDoc } from "@/types/models";
 import { isSupportedMethod, UNSUPPORTED_METHOD_MESSAGE } from "@/lib/org-defaults";
 import { dateOnly, idempotencyKey, money, optText } from "@/validators/common";
 import { INCOME_KEYS, MEMBER_FUNDS, OPENING_EQUITY, UPAD_ADVANCE, faKey, postTransaction, reverseTransaction } from "./ledger.service";
+import { assertSameEntry, type SaveGuard } from "./collect-guard.service";
 import { requireAccount } from "./account.service";
 import { postMemberEntry } from "./member-ledger.service";
 import { rateInterest } from "./member-interest.service";
@@ -88,6 +89,42 @@ async function allocate(orgId: ObjectId, loans: FundLoanDoc[], amount: number, s
   return [...plans.values()];
 }
 
+/** Only the odd rupees and paise can be let off while collecting: always under ₹10. */
+export const MAX_WAIVE_PAISE = 999;
+
+/** A round-off must settle the interest exactly: received (and advance used) + waived = all that is due. */
+export function checkWaive(waive: number, received: number, due: number) {
+  if (waive > MAX_WAIVE_PAISE) throw badRequest("Only the last few rupees of interest (less than 10) can be waived");
+  if (received <= 0 || received + waive !== due) throw conflict("The interest due changed — please try again");
+}
+
+/** Let off what is still unpaid on these upads after a payment (exactly `amount`), and say on which months. */
+export async function waiveRest(orgId: ObjectId, loans: FundLoanDoc[], amount: number, session: ClientSession): Promise<InterestWaiver[]> {
+  if (amount <= 0) return [];
+  const c = await cols();
+  const out: InterestWaiver[] = [];
+  for (const d of await unpaidDues(orgId, loans, session)) {
+    const rest = d.interestPaise - d.paidPaise;
+    const r = await c.fundLoanDues.updateOne({ _id: d._id, interestPaise: d.interestPaise, paidPaise: d.paidPaise }, { $inc: { interestPaise: -rest, waivedPaise: rest }, $set: { updatedAt: new Date() } }, { session });
+    if (r.modifiedCount !== 1) throw conflict("The interest due changed — please try again");
+    out.push({ dueId: d._id, loanId: d.loanId, period: d.period, amountPaise: rest });
+  }
+  if (out.reduce((s, w) => s + w.amountPaise, 0) !== amount) throw conflict("The interest due changed — please try again");
+  return out;
+}
+
+/** The payment is reversed: what was let off with it is due again. */
+export async function undoWaivers(waivers: InterestWaiver[] | undefined, session: ClientSession) {
+  const c = await cols();
+  for (const w of waivers ?? []) await c.fundLoanDues.updateOne({ _id: w.dueId }, { $inc: { interestPaise: w.amountPaise, waivedPaise: -w.amountPaise }, $set: { updatedAt: new Date() } }, { session });
+}
+
+/** Everyone in the Mandal can see interest that was let off (Changes). */
+export async function auditWaive(orgId: ObjectId, actorId: ObjectId, memberId: ObjectId, paymentId: ObjectId, waivers: InterestWaiver[], session: ClientSession) {
+  if (!waivers.length) return;
+  await audit({ organizationId: orgId, actorId, action: "upadInterest.waive", entityType: "member", entityId: memberId, after: { amountPaise: waivers.reduce((s, w) => s + w.amountPaise, 0), paymentId, periods: waivers.map((w) => w.period) } }, session);
+}
+
 /** How much a member may pay ahead: a year of their upads' monthly interest. */
 export function aheadLimit(loans: Pick<FundLoanDoc, "outstandingPaise" | "monthlyRate">[]) {
   return MONTHS_AHEAD_LIMIT * loans.reduce((s, l) => s + rateInterest(l.outstandingPaise, l.monthlyRate), 0);
@@ -120,6 +157,7 @@ interface SettleInput {
   advanceUsedPaise: number;
   advanceAddedPaise: number;
   plans: Plan[];
+  waivers?: InterestWaiver[];
   account: FinancialAccountDoc | null;
   method?: string;
   reference?: string;
@@ -133,6 +171,9 @@ async function settle(input: SettleInput, session: ClientSession): Promise<UpadI
   const { org, member } = input;
   const cur = org.settings.currency;
   const groupId = new ObjectId();
+  const waivers = input.waivers ?? [];
+  const waived = waivers.reduce((s, w) => s + w.amountPaise, 0);
+  const waivedOn = (loanId: ObjectId) => waivers.filter((w) => w.loanId.equals(loanId)).reduce((s, w) => s + w.amountPaise, 0);
   const savings = org.settings.haptaTreatment === "member_savings";
   const interest = input.plans.reduce((s, p) => s + p.takePaise, 0);
   const credited = input.plans.reduce((s, p) => s + p.creditedPaise, 0);
@@ -158,6 +199,7 @@ async function settle(input: SettleInput, session: ClientSession): Promise<UpadI
     interest > 0 ? `interest ${formatMoney(interest, cur)} on ${withIds.map((p) => `${p.loan.number} (${periodsText(p.allocations)})`).join(", ")}` : "",
     input.advanceUsedPaise > 0 ? `${formatMoney(input.advanceUsedPaise, cur)} from advance` : "",
     input.advanceAddedPaise > 0 ? `${formatMoney(input.advanceAddedPaise, cur)} kept as advance` : "",
+    waived > 0 ? `${formatMoney(waived, cur)} waived` : "",
   ].filter(Boolean);
   const txn = await postTransaction(
     {
@@ -189,7 +231,7 @@ async function settle(input: SettleInput, session: ClientSession): Promise<UpadI
             method: input.method ?? "cash",
             reference: input.reference,
             lines: [
-              ...withIds.map((p) => ({ description: `Upad ${p.loan.number} interest — ${periodsText(p.allocations)}`, amountPaise: p.takePaise })),
+              ...withIds.map((p) => ({ description: `Upad ${p.loan.number} interest — ${periodsText(p.allocations)}${waivedOn(p.loan._id) ? ` (${formatMoney(waivedOn(p.loan._id), cur)} waived)` : ""}`, amountPaise: p.takePaise })),
               ...(input.advanceUsedPaise > 0 ? [{ description: "Less: upad advance paid earlier", amountPaise: -input.advanceUsedPaise }] : []),
               ...(input.advanceAddedPaise > 0 ? [{ description: "Advance for the next upad interest", amountPaise: input.advanceAddedPaise }] : []),
             ],
@@ -241,6 +283,7 @@ async function settle(input: SettleInput, session: ClientSession): Promise<UpadI
       recordedBy: input.actorId,
       createdAt: now,
       groupId,
+      ...(waivedOn(p.loan._id) ? { waivedPaise: waivedOn(p.loan._id) } : {}),
     });
   }
   if (docs.length) await c.fundLoanPayments.insertMany(docs, { session });
@@ -254,6 +297,7 @@ async function settle(input: SettleInput, session: ClientSession): Promise<UpadI
     interestPaise: interest,
     advanceUsedPaise: input.advanceUsedPaise,
     advanceAddedPaise: input.advanceAddedPaise,
+    ...(waived ? { waivedPaise: waived, waivers } : {}),
     loanPaymentIds: docs.map((d) => d._id),
     accountId: input.account?._id ?? null,
     method: input.method,
@@ -316,19 +360,26 @@ export async function memberUpadInterest(ctx: OrgContext, memberId: ObjectId) {
 
 export const MemberInterestPaymentSchema = z.object({
   amount: money(),
+  /** round-off: the few rupees of interest let off, so what is received settles all that is due */
+  waive: money({ allowZero: true }).optional(),
   date: dateOnly,
   method: z.string().refine(isSupportedMethod, UNSUPPORTED_METHOD_MESSAGE).default("cash"),
   reference: optText(100),
   note: optText(300),
   accountId: z.string().optional(),
   idempotencyKey,
+  /** the person was told it looks already recorded, and says it is a second payment */
+  confirmDuplicate: z.boolean().optional(),
 });
 
 /** Money received for a member's upad interest: all upads, oldest month first; the extra is kept as advance. */
-export async function receiveMemberInterest(ctx: OrgContext, memberId: ObjectId, input: z.infer<typeof MemberInterestPaymentSchema>, actorId: ObjectId = ctx.user._id) {
+export async function receiveMemberInterest(ctx: OrgContext, memberId: ObjectId, input: z.infer<typeof MemberInterestPaymentSchema>, actorId: ObjectId = ctx.user._id, guard?: SaveGuard) {
   const c = await cols();
   const prior = await c.upadInterestPayments.findOne({ organizationId: ctx.orgId, idempotencyKey: input.idempotencyKey });
-  if (prior) return { payment: prior, duplicate: true };
+  if (prior) {
+    assertSameEntry(ctx, prior.amountPaise === input.amount && prior.memberId.equals(memberId), prior.amountPaise);
+    return { payment: prior, duplicate: true };
+  }
   const member = await c.members.findOne({ _id: memberId, organizationId: ctx.orgId }, { projection: { name: 1 } });
   if (!member) throw notFound("Member");
   const today = todayIn(ctx.org.settings.timezone);
@@ -348,24 +399,29 @@ export async function receiveMemberInterest(ctx: OrgContext, memberId: ObjectId,
   const cur = ctx.org.settings.currency;
   try {
     const payment = await withTransaction(async (session) => {
+      if (guard) await guard(session);
       const account = await requireAccount(ctx.orgId, accountId!, session);
       const fresh = await c.members.findOne({ _id: memberId }, { session, projection: { upadAdvancePaise: 1 } });
       const advance = advanceOf(fresh);
       const unpaid = (await unpaidDues(ctx.orgId, loans, session)).reduce((s, d) => s + d.interestPaise - d.paidPaise, 0);
+      const waive = input.waive ?? 0;
+      if (waive > 0) checkWaive(waive, input.amount, Math.max(0, unpaid - advance));
       const max = Math.max(0, unpaid - advance) + aheadLimit(loans);
       if (max === 0) throw badRequest("No interest is due, and these upads don't charge interest");
       if (input.amount > max) throw badRequest(`That's more than the interest due plus a year ahead (${formatMoney(max, cur)}). Check the amount.`);
-      const apply = Math.min(input.amount + advance, unpaid);
+      const apply = Math.min(input.amount + advance, unpaid - waive);
       const used = Math.min(advance, apply);
       const fromCash = apply - used;
       const added = input.amount - fromCash;
       const plans = await allocate(ctx.orgId, loans, apply, session);
+      const waivers = await waiveRest(ctx.orgId, loans, waive, session);
       await changeAdvance(ctx.orgId, memberId, added - used, session);
       const group = await settle(
-        { org: ctx.org, actorId, member: { _id: memberId, name: member.name }, kind: "payment", date: input.date, amountPaise: input.amount, advanceUsedPaise: used, advanceAddedPaise: added, plans, account, method: input.method, reference: input.reference, note: input.note, idempotencyKey: input.idempotencyKey },
+        { org: ctx.org, actorId, member: { _id: memberId, name: member.name }, kind: "payment", date: input.date, amountPaise: input.amount, advanceUsedPaise: used, advanceAddedPaise: added, plans, waivers, account, method: input.method, reference: input.reference, note: input.note, idempotencyKey: input.idempotencyKey },
         session,
       );
       await audit({ organizationId: ctx.orgId, actorId, action: "upadInterest.payment", entityType: "member", entityId: memberId, after: { paymentId: group._id, amountPaise: input.amount, interestPaise: apply, advanceUsedPaise: used, advanceAddedPaise: added } }, session);
+      await auditWaive(ctx.orgId, actorId, memberId, group._id, waivers, session);
       return group;
     });
     await closeSettledLoans(ctx.orgId, loans.map((l) => l._id));
@@ -452,6 +508,9 @@ export async function reverseInterestPayment(ctx: OrgContext, groupId: ObjectId,
     } catch {
       throw badRequest("The advance from this payment has already been used for later interest — reverse that first.");
     }
+    await undoWaivers(g.waivers, session);
+    // an upad whose last paise were waived (nothing paid on it here) is running again too
+    for (const w of g.waivers ?? []) await c.fundLoans.updateOne({ _id: w.loanId, status: "closed" }, { $set: { status: "active", closedAt: null, updatedAt: new Date() } }, { session });
     const rev = await reverseTransaction(ctx.org, g.transactionId, reasonText, ctx.user._id, today, session);
     for (const d of docs) {
       await c.fundLoanPayments.updateOne({ _id: d._id }, { $set: { status: "reversed", reversalReason: reasonText, reversalTransactionId: rev._id } }, { session });
@@ -468,7 +527,7 @@ export async function reverseInterestPayment(ctx: OrgContext, groupId: ObjectId,
     if (g.receiptId) await cancelReceiptFor(ctx.orgId, "fundLoanPayment", groupId, session);
     await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "upadInterest.reverse", entityType: "member", entityId: g.memberId, reason: reasonText, after: { paymentId: groupId } }, session);
   });
-  const loans = await c.fundLoans.find({ _id: { $in: docs.map((d) => d.loanId) } }).toArray();
+  const loans = await c.fundLoans.find({ _id: { $in: [...docs.map((d) => d.loanId), ...(g.waivers ?? []).map((w) => w.loanId)] } }).toArray();
   await refreshDuesFor(ctx.org, loans);
   return { ok: true };
 }

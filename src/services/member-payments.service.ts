@@ -8,6 +8,7 @@ import { todayIn } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
 import type { FundLoanPaymentDoc, UpadPaymentClaimDoc } from "@/types/models";
 import { dateOnly, idempotencyKey, money, optText } from "@/validators/common";
+import { assertNotRepeated } from "./collect-guard.service";
 import { listFundLoans, receiveFundLoanPayment } from "./fund-loan.service";
 import { aheadLimit, receiveMemberInterest } from "./upad-interest.service";
 import { lastOfMonth, monthOf } from "./monthly.service";
@@ -45,6 +46,12 @@ export async function myPaymentOptions(ctx: OrgContext) {
   const [pendingHapta] = await c.payments
     .aggregate<{ t: number }>([{ $match: { organizationId: ctx.orgId, memberId, status: "pending" } }, { $group: { _id: null, t: { $sum: "$amountPaise" } } }])
     .toArray();
+  // nothing due: the form says so, with the last hapta entered, before anything can be reported
+  const paid = await c.payments.find({ organizationId: ctx.orgId, memberId, kind: "hapta", status: "verified" }, { projection: { schemeId: 1, amountPaise: 1, date: 1 } }).sort({ date: -1, createdAt: -1 }).limit(20).toArray();
+  const lastPaid = (schemeId?: ObjectId) => {
+    const p = paid.find((x) => !schemeId || !x.schemeId || x.schemeId.equals(schemeId));
+    return p ? { amountPaise: p.amountPaise, date: p.date } : null;
+  };
   const loans = await listFundLoans(ctx, { status: "active" }, memberId);
   // Per scheme: what is due by the end of this month, the next unpaid installment, and what is left overall,
   // so the member can say which scheme the cash was for (and pay ahead).
@@ -72,8 +79,8 @@ export async function myPaymentOptions(ctx: OrgContext) {
     ])
     .toArray();
   return {
-    schemes: perScheme.map((x) => ({ _id: x._id, name: x.name, frequency: x.frequency, duePaise: x.due, months: x.months, remainingPaise: x.left, nextPaise: x.next ?? 0, nextLabel: x.nextLabel })),
-    hapta: { duePaise: due?.due ?? 0, months: due?.months ?? 0, pendingPaise: pendingHapta?.t ?? 0 },
+    schemes: perScheme.map((x) => ({ _id: x._id, name: x.name, frequency: x.frequency, duePaise: x.due, months: x.months, remainingPaise: x.left, nextPaise: x.next ?? 0, nextLabel: x.nextLabel, lastPaid: lastPaid(x._id) })),
+    hapta: { duePaise: due?.due ?? 0, months: due?.months ?? 0, pendingPaise: pendingHapta?.t ?? 0, lastPaid: lastPaid() },
     upads: loans.items.map((l) => ({ _id: l._id, number: l.number, interestDuePaise: l.interestDuePaise, outstandingPaise: l.outstandingPaise, monthlyRate: l.monthlyRate, unpaidMonths: l.unpaidMonths, nextInterestPaise: l.nextInterestPaise })),
     /** interest paid ahead, used first for the next interest due */
     upadAdvancePaise: (await c.members.findOne({ _id: memberId }, { projection: { upadAdvancePaise: 1 } }))?.upadAdvancePaise ?? 0,
@@ -283,6 +290,8 @@ export const VerifyClaimSchema = z.object({
   accountId: z.string().optional(),
   /** record it even though a matching payment was already recorded with Receive (two separate payments) */
   recordAgain: z.boolean().default(false),
+  /** the same answer, from the app's "yes, a second payment" button */
+  confirmDuplicate: z.boolean().optional(),
 });
 
 /** Verify → records the upad payment exactly as "Receive" would (receipt, interest shared among members). */
@@ -291,9 +300,11 @@ export async function verifyUpadClaim(ctx: OrgContext, id: ObjectId, input: z.in
   const claim = await c.upadPaymentClaims.findOne({ _id: id, organizationId: ctx.orgId });
   if (!claim) throw notFound("Payment");
   if (claim.status !== "pending") throw conflict(`This payment is already ${claim.status}`);
-  if (!input.recordAgain) {
+  if (!input.recordAgain && !input.confirmDuplicate) {
     const [listed] = (await listUpadClaims(ctx, "pending")).filter((x) => x._id.equals(id));
     if (listed?.alreadyRecorded) throw conflict(ALREADY_RECORDED);
+    const loanId = claim.loanId ?? undefined;
+    await assertNotRepeated(ctx, { memberId: claim.memberId, date: claim.date, key: `upadclaim:${id.toHexString()}`, interest: { amountPaise: claim.interestPaise, loanId }, principal: { amountPaise: claim.principalPaise, loanId }, verifying: true });
   }
   const claimed = await c.upadPaymentClaims.updateOne({ _id: id, status: "pending" }, { $set: { status: "verified", decidedBy: ctx.user._id, decidedAt: new Date(), updatedAt: new Date() } });
   if (claimed.modifiedCount !== 1) throw conflict("This payment was just changed — refresh and try again");

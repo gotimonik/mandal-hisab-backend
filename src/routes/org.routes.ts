@@ -1,6 +1,8 @@
 import * as backup from "@/services/backup.service";
 import * as eraseService from "@/services/erase.service";
+import { ObjectId } from "mongodb";
 import { z } from "zod";
+import { guardFor } from "@/services/collect-guard.service";
 import type { Router } from "@/lib/http";
 import { parseObjectId } from "@/lib/auth";
 import { cols } from "@/lib/collections";
@@ -15,6 +17,7 @@ import * as accountService from "@/services/account.service";
 import { dateOnly, optText, reason, pagination } from "@/validators/common";
 import * as membership from "@/services/membership.service";
 import * as manageOnly from "@/services/manage-only.service";
+import * as memberRemove from "@/services/member-remove.service";
 import { formFile, LOGO_MAX_BYTES, LOGO_TOO_BIG, removeOrgLogo, uploadOrgLogo } from "@/services/upload.service";
 
 const W = { write: true } as const;
@@ -99,6 +102,12 @@ export function registerOrgRoutes(r: Router) {
     memberService.updateMember(await req.org("members.manage", W), parseObjectId(req.params.id, "Member"), await req.body(memberService.MemberInputSchema.partial())),
   );
 
+  // remove a member added by mistake (no money on the record); also moves or turns off their login, so admins only
+  r.get("/orgs/:orgId/members/:id/removal", async (req) => memberRemove.removalStatus(await req.org("memberships.manage"), parseObjectId(req.params.id, "Member")));
+  r.post("/orgs/:orgId/members/:id/remove", async (req) =>
+    memberRemove.removeMember(await req.org("memberships.manage", W), parseObjectId(req.params.id, "Member"), await req.body(memberRemove.RemoveMemberSchema)),
+  );
+
   /* ---------------- joining / leaving partway through, at the price of a hapta share */
   r.get("/orgs/:orgId/members/:id/joining", async (req) => membership.joiningQuote(await req.org("members.view"), parseObjectId(req.params.id, "Member")));
   r.post("/orgs/:orgId/members/:id/joining/pay", async (req) =>
@@ -176,9 +185,16 @@ export function registerOrgRoutes(r: Router) {
   r.get("/orgs/:orgId/payments", async (req) =>
     paymentService.listPayments(await req.org("payments.view"), req.queryAs(paymentService.PaymentListQuery)),
   );
-  r.post("/orgs/:orgId/payments", async (req) =>
-    paymentService.recordPayment(await req.org("payments.record", W), await req.body(paymentService.RecordPaymentSchema)),
-  );
+  r.post("/orgs/:orgId/payments", async (req) => {
+    const ctx = await req.org("payments.record", W);
+    const b = await req.body(paymentService.RecordPaymentSchema);
+    // already collected from another screen? (collect-guard)
+    const guard =
+      b.memberId && ObjectId.isValid(b.memberId)
+        ? guardFor(ctx, { memberId: new ObjectId(b.memberId), date: b.date, key: b.idempotencyKey, payment: { kind: b.kind, amountPaise: b.amount, schemeId: b.schemeId && ObjectId.isValid(b.schemeId) ? new ObjectId(b.schemeId) : null, eventName: b.eventName } }, b.confirmDuplicate)
+        : undefined;
+    return paymentService.recordPayment(ctx, b, guard);
+  });
   r.get("/orgs/:orgId/payments/:id", async (req) => paymentService.getPayment(await req.org("payments.view"), parseObjectId(req.params.id, "Payment")));
   r.post("/orgs/:orgId/payments/:id/verify", async (req) =>
     paymentService.verifyPayment(await req.org("payments.verify", W), parseObjectId(req.params.id, "Payment"), await req.body(paymentService.VerifySchema)),

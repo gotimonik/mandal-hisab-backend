@@ -20,6 +20,8 @@ const ACTIONS = [
   "fundLoan.edit",
   "fundLoan.payment.reverse",
   "upadInterest.reverse",
+  "upadInterest.waive",
+  "upadInterest.reshare",
   "loan.repayment_reverse",
   "loan.rate_change",
   "member.balance_adjustment",
