@@ -49,6 +49,36 @@ export async function pinMandal(auth: AuthContext, orgId: ObjectId, pinned: bool
   return { pinned };
 }
 
+/* ---------------------------------------------------------------- what waits for me, per Mandal */
+
+/**
+ * For the list of my Mandals: how many things wait for my decision in each one, and my unread
+ * notifications there. Only what this person may decide is counted (a member gets just their
+ * own unread notifications).
+ */
+export async function waitingForMe(auth: AuthContext) {
+  const c = await cols();
+  const orgs = (await myOrgs(auth)).filter((x) => x.org.status !== "archived");
+  const items = await Promise.all(
+    orgs.map(async ({ org, perms }) => {
+      const pending = { organizationId: org._id, status: "pending" as const };
+      const none = Promise.resolve(0);
+      const verify = perms.has("payments.verify");
+      const [joins, payments, upadPayments, upadRequests, expenses, loans, unread] = await Promise.all([
+        perms.has("memberships.manage") ? c.organizationMemberships.countDocuments(pending) : none,
+        verify ? c.payments.countDocuments(pending) : none,
+        verify ? c.upadPaymentClaims.countDocuments(pending) : none,
+        perms.has("withdrawals.record") ? c.upadRequests.countDocuments(pending) : none,
+        perms.has("expenses.approve") ? c.expenses.countDocuments(pending) : none,
+        perms.has("loans.approve") ? c.loans.countDocuments({ organizationId: org._id, status: "applied" }) : none,
+        c.notifications.countDocuments({ userId: auth.user._id, organizationId: org._id, readAt: null }),
+      ]);
+      return { _id: org._id, joins, payments, upadPayments, upadRequests, expenses, loans, unread };
+    }),
+  );
+  return { items };
+}
+
 /* ---------------------------------------------------------------- copy members */
 
 /** Other Mandals of mine whose member list I may see, to copy members from. */

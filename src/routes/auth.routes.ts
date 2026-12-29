@@ -36,6 +36,8 @@ export function registerAuthRoutes(r: Router) {
   r.get("/auth/me", async (req) => authService.me(await req.auth()));
   /** my own hisab in every Mandal I belong to */
   r.get("/me/mandals", async (req) => crossMandal.myMandals(await req.auth()));
+  /** what waits for my decision, and my unread notifications, in each of my Mandals */
+  r.get("/me/waiting", async (req) => crossMandal.waitingForMe(await req.auth()));
   /** pin a Mandal to the top of my list, or unpin it */
   r.post("/me/mandals/:orgId/pin", async (req) => crossMandal.pinMandal(await req.auth(), parseObjectId(req.params.orgId, "Mandal"), (await req.body(crossMandal.PinSchema)).pinned));
   /** start a new Mandal like this one: its rules and members, no money */
