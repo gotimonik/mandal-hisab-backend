@@ -441,6 +441,7 @@ export async function me(auth: AuthContext) {
       role: string;
       status: string;
       memberId?: ObjectId;
+      pinnedAt?: Date;
       org: { _id: ObjectId; name: string; code: string; status: string; logoUrl?: string };
     }>([
       { $match: { userId: auth.user._id, status: { $in: ["active", "pending"] } } },
@@ -451,6 +452,7 @@ export async function me(auth: AuthContext) {
           role: 1,
           status: 1,
           memberId: 1,
+          pinnedAt: 1,
           "org._id": 1,
           "org.name": 1,
           "org.code": 1,
@@ -469,6 +471,7 @@ export async function me(auth: AuthContext) {
       role: m.role,
       membershipStatus: m.status,
       memberId: m.memberId ?? null,
+      pinnedAt: m.pinnedAt ?? null,
       id: m.org._id,
       name: m.org.name,
       code: m.org.code,

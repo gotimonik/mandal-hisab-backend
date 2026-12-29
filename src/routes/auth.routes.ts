@@ -2,6 +2,7 @@ import { z } from "zod";
 import * as accountDelete from "@/services/account-delete.service";
 import type { Router } from "@/lib/http";
 import * as authService from "@/services/auth.service";
+import { copyMandal, MandalCopySchema } from "@/services/mandal-copy.service";
 import * as crossMandal from "@/services/cross-mandal.service";
 import * as orgService from "@/services/organization.service";
 import * as pushService from "@/services/push.service";
@@ -35,6 +36,10 @@ export function registerAuthRoutes(r: Router) {
   r.get("/auth/me", async (req) => authService.me(await req.auth()));
   /** my own hisab in every Mandal I belong to */
   r.get("/me/mandals", async (req) => crossMandal.myMandals(await req.auth()));
+  /** pin a Mandal to the top of my list, or unpin it */
+  r.post("/me/mandals/:orgId/pin", async (req) => crossMandal.pinMandal(await req.auth(), parseObjectId(req.params.orgId, "Mandal"), (await req.body(crossMandal.PinSchema)).pinned));
+  /** start a new Mandal like this one: its rules and members, no money */
+  r.post("/me/mandals/:orgId/copy", async (req) => copyMandal(await req.auth(), req.params.orgId, await req.body(MandalCopySchema), req.ip));
   /** every member of every Mandal where I may see members */
   r.get("/me/all-members", async (req) => crossMandal.allMembers(await req.auth(), req.queryAs(crossMandal.AllMembersQuery)));
   /* phone push notifications (iOS / Android app) */

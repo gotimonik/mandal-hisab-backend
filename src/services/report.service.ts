@@ -955,19 +955,21 @@ function toTableINR(kind: string, data: Record<string, unknown>): { headers: str
       // one sheet, one row per member: this month's money (paid in / taken out) next to their savings
       const act = new Map<string, any>((d.activity?.rows ?? []).map((x: any) => [String(x.memberId), x]));
       const bal = new Map<string, any>(d.members.map((x: any) => [String(x.memberId), x]));
-      const ids = [...act.keys(), ...[...bal.keys()].filter((k) => !act.has(k))];
+      const due = new Map<string, any>((d.dues?.rows ?? []).map((x: any) => [String(x.memberId), x]));
+      const ids = [...new Set([...act.keys(), ...due.keys(), ...bal.keys()])];
+      const owed = (x: any) => ["pendingBeforePaise", "duePaise", "paidForMonthPaise", "oldCollectedPaise", "advancePaise", "pendingAtEndPaise", "pendingNowPaise"].map((k) => r(x?.[k] ?? 0));
       const z = { haptaPaise: 0, upadInterestPaise: 0, upadReturnedPaise: 0, totalInPaise: 0, upadGivenPaise: 0, withdrawnPaise: 0, upadLeftPaise: 0 };
       const at = d.activity?.totals ?? z;
       return {
-        headers: ["Member", "Member No", "Hapta (₹)", "Upad interest (₹)", "Upad returned (₹)", "Total paid (₹)", "Upad given (₹)", "Savings withdrawn (₹)", "Upad left (₹)", "Savings opening (₹)", "Savings closing (₹)"],
+        headers: ["Member", "Member No", "Hapta (₹)", "Upad interest (₹)", "Upad returned (₹)", "Total paid (₹)", "Upad given (₹)", "Savings withdrawn (₹)", "Upad left (₹)", "Savings opening (₹)", "Savings closing (₹)", "Pending before (₹)", "Due this month (₹)", "Paid for this month (₹)", "Old pending collected (₹)", "Paid ahead (₹)", "Pending at month end (₹)", "Still pending now (₹)"],
         rows: [
           ...ids.map((id) => {
             const a = act.get(id) ?? z;
             const b = bal.get(id) ?? { openingPaise: 0, closingPaise: 0 };
-            const who = act.get(id) ?? bal.get(id);
-            return [who.name, who.membershipNumber, r(a.haptaPaise), r(a.upadInterestPaise), r(a.upadReturnedPaise), r(a.totalInPaise), r(a.upadGivenPaise), r(a.withdrawnPaise), r(a.upadLeftPaise), r(b.openingPaise), r(b.closingPaise)];
+            const who = act.get(id) ?? due.get(id) ?? bal.get(id);
+            return [who.name, who.membershipNumber, r(a.haptaPaise), r(a.upadInterestPaise), r(a.upadReturnedPaise), r(a.totalInPaise), r(a.upadGivenPaise), r(a.withdrawnPaise), r(a.upadLeftPaise), r(b.openingPaise), r(b.closingPaise), ...owed(due.get(id))];
           }),
-          ["Total", "", r(at.haptaPaise), r(at.upadInterestPaise), r(at.upadReturnedPaise), r(at.totalInPaise), r(at.upadGivenPaise), r(at.withdrawnPaise), r(at.upadLeftPaise), r(d.memberTotals.openingPaise), r(d.memberTotals.closingPaise)],
+          ["Total", "", r(at.haptaPaise), r(at.upadInterestPaise), r(at.upadReturnedPaise), r(at.totalInPaise), r(at.upadGivenPaise), r(at.withdrawnPaise), r(at.upadLeftPaise), r(d.memberTotals.openingPaise), r(d.memberTotals.closingPaise), ...owed(d.dues?.totals)],
         ],
       };
     }
@@ -1029,7 +1031,8 @@ export async function monthlyReport(ctx: OrgContext, monthStr?: string) {
     c.ledgerEntries.aggregate<{ v: number }>([{ $match: { organizationId: ctx.orgId, accountKey: FUND_LOANS, date: { $lte: to } } }, { $group: { _id: null, v: { $sum: { $subtract: ["$debitPaise", "$creditPaise"] } } } }]).toArray(),
   ]);
   const loansOutstanding = lent?.v ?? 0;
-  const activity = await monthlyMemberActivity(ctx, { from, to, cashLines: cash.lines, haptaRows: view.rows });
+  const { monthDues } = await import("./month-dues.service");
+  const [activity, dues] = await Promise.all([monthlyMemberActivity(ctx, { from, to, cashLines: cash.lines, haptaRows: view.rows }), monthDues(ctx, m)]);
   const upadReturnedPaise = activity.totals.upadReturnedPaise;
   return {
     month: m,
@@ -1048,6 +1051,8 @@ export async function monthlyReport(ctx: OrgContext, monthStr?: string) {
     },
     /** One row per member: what they paid in and took out this month, and upad still with them at month end. */
     activity,
+    /** Dues as they stood at month end: pending before, due, paid, old pending collected, pending. */
+    dues,
     members: rows,
     memberTotals: { openingPaise: sum("openingPaise"), haptaPaise: sum("haptaPaise"), interestPaise: sum("interestPaise"), withdrawalsPaise: sum("withdrawalsPaise"), otherPaise: sum("otherPaise"), closingPaise: memberClosing },
     fundLoans: { ...loanMonth.summary, outstandingAtMonthEndPaise: loansOutstanding, rows: loanMonth.rows },

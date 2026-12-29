@@ -5,7 +5,7 @@ import { audit } from "@/lib/audit";
 import { requireOrgAccess, type AuthContext, type OrgContext } from "@/lib/auth";
 import { permissionsFor } from "@/lib/permissions";
 import { withSettingsDefaults } from "@/lib/org-defaults";
-import { badRequest } from "@/lib/errors";
+import { badRequest, notFound } from "@/lib/errors";
 import { formatDateOnly, todayIn } from "@/lib/dates";
 import type { MemberDoc, OrganizationDoc } from "@/types/models";
 import { createMember } from "./member.service";
@@ -35,6 +35,18 @@ async function myOrgs(auth: AuthContext) {
     })
     .filter((x): x is { org: OrganizationDoc; membership: (typeof ms)[number]; perms: ReturnType<typeof permissionsFor> } => !!x)
     .sort((a, b) => a.org.name.localeCompare(b.org.name));
+}
+
+/* ---------------------------------------------------------------- pin to the top of my list */
+
+export const PinSchema = z.object({ pinned: z.boolean() });
+
+/** Keep a Mandal at the top of the person's own list, on every device. Nobody else sees it. */
+export async function pinMandal(auth: AuthContext, orgId: ObjectId, pinned: boolean) {
+  const c = await cols();
+  const r = await c.organizationMemberships.updateOne({ organizationId: orgId, userId: auth.user._id, status: "active" }, pinned ? { $set: { pinnedAt: new Date() } } : { $unset: { pinnedAt: "" } });
+  if (!r.matchedCount) throw notFound("Mandal");
+  return { pinned };
 }
 
 /* ---------------------------------------------------------------- copy members */

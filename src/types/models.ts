@@ -265,6 +265,8 @@ export interface OrganizationMembershipDoc extends Timestamps {
   requestMessage?: string;
   approvedBy?: Id;
   approvedAt?: Date;
+  /** the person pinned this Mandal to the top of their own list (the newest pin comes first) */
+  pinnedAt?: Date;
 }
 
 export interface InvitationDoc extends Timestamps {

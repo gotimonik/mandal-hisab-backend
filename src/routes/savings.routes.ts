@@ -32,6 +32,7 @@ import * as orgService from "@/services/organization.service";
 import * as meetings from "@/services/meeting.service";
 import { formFile, MEETING_PHOTO_MAX_BYTES, MEETING_PHOTO_TOO_BIG } from "@/services/upload.service";
 import { optText } from "@/validators/common";
+import { monthHistory, MonthHistoryQuery } from "@/services/month-dues.service";
 import { monthlyReport, toTable } from "@/services/report.service";
 
 const W = { write: true } as const;
@@ -279,6 +280,8 @@ export function registerSavingsRoutes(r: Router) {
   r.post("/orgs/:orgId/cashbook/entries", async (req) => cash.recordCashEntry(await req.org("accounts.manage", W), await req.body(cash.CashEntrySchema)));
 
   /* ---------------- monthly report */
+  /** the months before: due, paid and pending in each, for the Mandal and for every member */
+  r.get("/orgs/:orgId/monthly-history", async (req) => monthHistory(await req.org("reports.view"), req.queryAs(MonthHistoryQuery)));
   r.get("/orgs/:orgId/monthly-report", async (req) => {
     const ctx = await req.org("reports.view");
     const data = await monthlyReport(ctx, req.query.get("month") ?? undefined);
