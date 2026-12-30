@@ -236,6 +236,10 @@ export function registerSavingsRoutes(r: Router) {
   /* ---------------- meet-ups: every member sees them; the admin calls or cancels one (members are notified) */
   r.get("/orgs/:orgId/meetings", async (req) => meetings.listMeetings(await req.org("org.view")));
   r.post("/orgs/:orgId/meetings", async (req) => meetings.createMeeting(await req.org("org.settings.manage", W), await req.body(meetings.MeetingSchema)));
+  /* meeting mode: whoever may record payments runs it */
+  r.post("/orgs/:orgId/meetings/start", async (req) => meetings.startMeeting(await req.org("payments.record", W)));
+  r.get("/orgs/:orgId/meetings/:id/run", async (req) => meetings.meetingRun(await req.org("payments.record"), parseObjectId(req.params.id, "Meeting")));
+  r.post("/orgs/:orgId/meetings/:id/attendance", async (req) => meetings.markAttendance(await req.org("payments.record", W), parseObjectId(req.params.id, "Meeting"), await req.body(meetings.AttendanceSchema)));
   /* meeting minutes, decisions and photos */
   r.patch("/orgs/:orgId/meetings/:id/minutes", async (req) => meetings.saveMinutes(await req.org("org.settings.manage", W), parseObjectId(req.params.id, "Meeting"), await req.body(meetings.MinutesSchema)));
   r.post("/orgs/:orgId/meetings/:id/photos", async (req) => {

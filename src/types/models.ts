@@ -1117,6 +1117,8 @@ export interface MeetingDoc {
   status: "scheduled" | "cancelled";
   cancelReason?: string;
   cancelledAt?: Date;
+  /** who came and who didn't, one entry per member marked (nobody marked: not taken) */
+  attendance?: { memberId: Id; here: boolean; by: Id; at: Date }[];
   /** what happened at the meeting (written after it) */
   minutes?: string;
   /** what was decided, one line each ("Kiran gets ₹50,000 upad from next month") */
