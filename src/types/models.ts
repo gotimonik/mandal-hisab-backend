@@ -1272,6 +1272,8 @@ export interface PersonalEntryDoc extends Timestamps {
   categoryId?: Id | null;
   note?: string;
   idempotencyKey: string;
+  /** who added it (a family book has several people; missing = the book's owner) */
+  addedBy?: Id | null;
   /** the bill (photo or PDF) kept with this entry — see PersonalBillDoc */
   bill?: PersonalBillRef | null;
   /** made by an udhar entry that named a wallet (money in / out, not income or spending): changed only on the Udhar page */
@@ -1298,6 +1300,13 @@ export interface PersonalBookDoc extends Timestamps {
   /** the person it belongs to */
   userId: Id;
   name: string;
+  /** a family book: shared by inviting people (services/personal-family.service) */
+  sharedAt?: Date | null;
+  /** the people who joined it (the owner is `userId`, not in here) */
+  members?: { userId: Id; joinedAt: Date }[];
+  /** people who were in it: their entries stay, with their name */
+  past?: { userId: Id; name: string }[];
+  invite?: { code: string; expiresAt: Date } | null;
   personalSetupAt?: Date;
   personalMonthlyBudgetPaise?: number | null;
   personalBudgetAlerts?: boolean;

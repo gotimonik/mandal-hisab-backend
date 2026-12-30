@@ -8,7 +8,7 @@ import type { PersonalReminderDoc, ReminderRepeat } from "@/types/models";
 import { dateOnly, money, objectId, optText, phone } from "@/validators/common";
 import { localize, notify } from "./notification.service";
 import { copy, isLang, type Lang } from "./notification-copy";
-import { bookLink, ownerOfBook, realUserId } from "./personal-books.service";
+import { bookLink, peopleOfBook, realUserId } from "./personal-books.service";
 import { createEntry, ensureSetup, personalDefaults } from "./personal.service";
 
 /**
@@ -329,16 +329,16 @@ export async function runPersonalReminders(now = new Date()) {
       const today = todayIn(TZ, now);
       const days = Math.round((cur.dueDate.getTime() - today.getTime()) / 86_400_000);
       const type = kindOf(cur) === "receive" ? "personal.collect" : "personal.reminder";
-      // a reminder in an extra book carries the book's id: the push goes to the book's owner
-      const person = await ownerOfBook(cur.userId);
-      const created = await notify({
+      // a reminder in an extra book carries the book's id: the push goes to the book's owner (and everyone in a family book)
+      let created = false;
+      for (const person of await peopleOfBook(cur.userId)) created = (await notify({
         organizationId: null,
         userId: person,
         type,
         copy: copy(type, { title: cur.title, note: cur.note ?? null, person: cur.person ?? null, phone: cur.phone ?? null, amountPaise: cur.amountPaise ?? null, dueDate: cur.dueDate.toISOString(), time: cur.time, when: days === 0 ? "today" : days === 1 ? "tomorrow" : "" }, "INR"),
         link: bookLink("/personal/reminders", cur.userId, person),
         dedupeKey: `ph-rem:${cur._id.toHexString()}:${formatDateOnly(cur.dueDate)}`,
-      });
+      })) || created;
       await c.personalReminders.updateOne({ _id: cur._id }, { $set: { notifiedFor: cur.dueDate, updatedAt: now } });
       if (created) sent++;
     } catch (e) {

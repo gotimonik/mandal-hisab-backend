@@ -1,7 +1,7 @@
 import { ObjectId, type Filter } from "mongodb";
 import { z } from "zod";
 import { cols } from "@/lib/collections";
-import { badRequest, conflict, isDuplicateKeyError, notFound } from "@/lib/errors";
+import { badRequest, conflict, forbidden, isDuplicateKeyError, notFound } from "@/lib/errors";
 import { formatDateOnly, parseDateOnly, todayIn, utcAddDays, utcAddMonths } from "@/lib/dates";
 import { paiseToRupeeString } from "@/lib/money";
 import type { AuthContext } from "@/lib/auth";
@@ -11,7 +11,7 @@ import { notify } from "./notification.service";
 import { syncMandal } from "./personal-mandal.service";
 import { copy } from "./notification-copy";
 import { billRefOut, claimBill, releaseBill } from "./personal-bills.service";
-import { bookLink, readBookSettings, realUserId, writeBookSettings } from "./personal-books.service";
+import { bookLink, peopleOfBook, readBookSettings, realUserId, writeBookSettings } from "./personal-books.service";
 
 /**
  * Personal Hisab — a person's own money book (daily income, spending, wallets, budgets).
@@ -217,13 +217,13 @@ async function budgetAlerts(auth: AuthContext, date: Date, categoryId: ObjectId 
     const near = !over && ch.spent * 100 >= ch.budget * 80;
     if (!over && !near) continue;
     const level = over ? "over" : "near";
-    await notify({
+    // the person (also for an extra book, whose records carry the book's id); everyone in a family book
+    for (const person of await peopleOfBook(userId)) await notify({
       organizationId: null,
-      // the person (also for an extra book, whose records carry the book's id)
-      userId: realUserId(auth),
+      userId: person,
       type: `personal.budget.${level}`,
       copy: copy(`personal.budget.${level}`, { ...ch.params, spentPaise: ch.spent, budgetPaise: ch.budget, overPaise: Math.max(0, ch.spent - ch.budget), month }, "INR"),
-      link: bookLink(ch.id === "all" ? "/personal/budgets" : `/personal/categories/${ch.id}`, userId, realUserId(auth)),
+      link: bookLink(ch.id === "all" ? "/personal/budgets" : `/personal/categories/${ch.id}`, userId, person),
       dedupeKey: `ph-budget:${userId.toHexString()}:${ch.id}:${month}:${level}`,
     });
   }
@@ -284,7 +284,7 @@ export async function createEntry(auth: AuthContext, input: z.infer<typeof Entry
   if (dup) return { entry: entryOut(dup, await loadBook(userId)), duplicate: true };
   const refs = await checkEntry(userId, input);
   const now = new Date();
-  const doc: PersonalEntryDoc = { _id: input.id ?? new ObjectId(), userId, type: input.type, amountPaise: input.amount, date: input.date, ...refs, note: input.note, idempotencyKey: input.idempotencyKey, createdAt: now, updatedAt: now };
+  const doc: PersonalEntryDoc = { _id: input.id ?? new ObjectId(), userId, type: input.type, amountPaise: input.amount, date: input.date, ...refs, note: input.note, addedBy: realUserId(auth), idempotencyKey: input.idempotencyKey, createdAt: now, updatedAt: now };
   try {
     await c.personalEntries.insertOne(doc);
   } catch (e) {
@@ -311,6 +311,21 @@ export async function createEntry(auth: AuthContext, input: z.infer<typeof Entry
   return { entry: entryOut(doc, await loadBook(userId)), duplicate: false };
 }
 
+/**
+ * A family book: an entry is changed or deleted only by who added it. One added by someone who
+ * has left is looked after by the book's owner.
+ */
+function assertMyEntry(auth: AuthContext, e: Pick<PersonalEntryDoc, "addedBy">) {
+  const f = auth.personal?.family;
+  if (!f) return;
+  const me = realUserId(auth);
+  const by = e.addedBy ?? f.ownerId;
+  if (by.equals(me)) return;
+  const here = by.equals(f.ownerId) || f.memberIds.some((m) => m.equals(by));
+  if (!here && f.ownerId.equals(me)) return;
+  throw forbidden("Only the person who added this entry can change it");
+}
+
 /** An entry copied from a Mandal: only the wallet and the note are the person's to change. */
 export const MandalEntryUpdateSchema = z.object({ walletId: objectId, note: optText(300) });
 
@@ -319,6 +334,7 @@ export async function updateEntry(auth: AuthContext, id: ObjectId, body: unknown
   const userId = own(auth);
   const existing = await c.personalEntries.findOne({ _id: id, userId });
   if (!existing) throw notFound("Entry");
+  assertMyEntry(auth, existing);
   if (existing.udhar) throw badRequest("This is udhar. Change or remove it on the Udhar page");
   if (existing.source) {
     const v = MandalEntryUpdateSchema.parse(body);
@@ -337,7 +353,7 @@ export async function updateEntry(auth: AuthContext, id: ObjectId, body: unknown
   else if (input.billId && !(oldBill && oldBill.equals(input.billId))) bill = await claimBill(realUserId(auth), input.billId, id);
   const set = { type: input.type, amountPaise: input.amount, date: input.date, ...refs, bill, updatedAt: new Date() };
   await c.personalEntries.updateOne({ _id: id, userId }, input.note ? { $set: { ...set, note: input.note } } : { $set: set, $unset: { note: "" } });
-  if (oldBill && !(bill && bill.billId.equals(oldBill))) await releaseBill(realUserId(auth), oldBill);
+  if (oldBill && !(bill && bill.billId.equals(oldBill))) await releaseBill(oldBill);
   const doc = await c.personalEntries.findOne({ _id: id, userId });
   if (doc!.type === "expense") await budgetAlerts(auth, doc!.date, doc!.categoryId).catch((e) => console.error("[budget-alerts]", e));
   return { entry: entryOut(doc!, await loadBook(userId)) };
@@ -345,13 +361,14 @@ export async function updateEntry(auth: AuthContext, id: ObjectId, body: unknown
 
 export async function deleteEntry(auth: AuthContext, id: ObjectId) {
   const c = await cols();
-  const e = await c.personalEntries.findOne({ _id: id, userId: own(auth) }, { projection: { source: 1, bill: 1, udhar: 1 } });
+  const e = await c.personalEntries.findOne({ _id: id, userId: own(auth) }, { projection: { source: 1, bill: 1, udhar: 1, addedBy: 1 } });
   if (!e) throw notFound("Entry");
+  assertMyEntry(auth, e);
   if (e.udhar) throw badRequest("This is udhar. Change or remove it on the Udhar page");
   if (e.source) throw badRequest("This comes from your Mandal. It goes away by itself if the Mandal reverses it");
   const r = await c.personalEntries.deleteOne({ _id: id, userId: own(auth) });
   if (!r.deletedCount) throw notFound("Entry");
-  if (e.bill) await releaseBill(realUserId(auth), e.bill.billId);
+  if (e.bill) await releaseBill(e.bill.billId);
   return { ok: true };
 }
 

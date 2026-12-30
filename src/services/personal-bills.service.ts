@@ -102,10 +102,12 @@ export async function scanBill(auth: AuthContext, file: File) {
   };
 }
 
-/** The bill file itself, for the owner only. */
+/** The bill file itself: for its owner, and the people in a family book it was added to. */
 export async function billFile(auth: AuthContext, id: ObjectId): Promise<Response> {
   const c = await cols();
-  const b = await c.personalBills.findOne({ _id: id, userId: own(auth), url: { $type: "string" } });
+  // their own, or one on an entry of the family book they are looking at
+  const shared = auth.personal?.family ? await c.personalEntries.countDocuments({ userId: auth.user._id, "bill.billId": id }, { limit: 1 }) : 0;
+  const b = await c.personalBills.findOne({ _id: id, ...(shared ? {} : { userId: own(auth) }), url: { $type: "string" } });
   if (!b?.url) throw notFound("Bill");
   const bytes = await readStoredFile(b.url);
   return new Response(Buffer.from(bytes), {
@@ -148,9 +150,10 @@ export async function claimBill(userId: ObjectId, billId: ObjectId, entryId: Obj
 }
 
 /** The entry no longer has this bill (removed from it, replaced, or the entry was deleted). */
-export async function releaseBill(userId: ObjectId, billId: ObjectId) {
+export async function releaseBill(billId: ObjectId) {
   const c = await cols();
-  const b = await c.personalBills.findOne({ _id: billId, userId });
+  // whoever scanned it: in a family book the owner may be the one tidying up
+  const b = await c.personalBills.findOne({ _id: billId });
   if (b && !b.deletedAt) await discard(b);
 }
 

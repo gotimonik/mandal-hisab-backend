@@ -13,7 +13,7 @@ export interface AuthContext {
    * Personal Hisab only: which book this request is about. For an extra book, `user` is a copy
    * of the person with `_id` = the book's id and the book's settings (see personal-books.service).
    */
-  personal?: { realUserId: ObjectId; bookId: ObjectId; isMain: boolean; bookName: string };
+  personal?: { realUserId: ObjectId; bookId: ObjectId; isMain: boolean; bookName: string; /** a book shared with the family: who owns it and who else is in it */ family?: { ownerId: ObjectId; memberIds: ObjectId[] } | null };
 }
 
 export interface OrgContext extends AuthContext {

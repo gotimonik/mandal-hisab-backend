@@ -1,5 +1,6 @@
 import { ObjectId } from "mongodb";
 import { z } from "zod";
+import { realUserId } from "./personal-books.service";
 import { cols } from "@/lib/collections";
 import { badRequest, conflict, isDuplicateKeyError, notFound } from "@/lib/errors";
 import { formatDateOnly } from "@/lib/dates";
@@ -134,6 +135,7 @@ export async function addLine(auth: AuthContext, id: ObjectId, input: z.infer<ty
         note: `Udhar · ${u.name}${input.note ? ` · ${input.note}` : ""}`,
         idempotencyKey: `udhar-${lineId.toHexString()}`,
         udhar: { personId: u._id, lineId },
+        addedBy: realUserId(auth),
         createdAt: now,
         updatedAt: now,
       });

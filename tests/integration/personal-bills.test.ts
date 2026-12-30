@@ -176,4 +176,24 @@ describe("Personal Hisab bills", () => {
     expect(r.billsRemoved).toBe(loose);
     expect(await c.personalBills.countDocuments({ entryId: null, deletedAt: null })).toBe(0);
   });
+
+  it("people in a family book can open a bill added to it, and no other", async () => {
+    const [a, b] = [await registerAndLogin("Bill Papa"), await registerAndLogin("Bill Mummy")];
+    const at = (book: string) => ({ "x-personal-book": book });
+    const book = (await ok(api("POST", "/me/personal/books", { token: a.token, body: { name: "Family" } }))).book._id;
+    const code = (await ok(api("POST", `/me/personal/books/${book}/invite`, { token: a.token, body: {} }))).invite.code;
+    await ok(api("POST", `/me/personal/family/${code}`, { token: b.token, body: {} }));
+    const s = await ok(api("GET", "/me/personal/sync", { token: a.token, headers: at(book) }));
+    const shared = (await ok(scan(bill(), a.token))).bill._id;
+    const own = (await ok(scan(bill(), a.token))).bill._id;
+    const e = (await ok(api("POST", "/me/personal/entries", { token: a.token, headers: at(book), body: { type: "expense", amount: "10", date: today(), walletId: s.wallets[0]._id, categoryId: s.categories.find((k: any) => k.kind === "expense")._id, billId: shared, idempotencyKey: uniq("fam-bill") } }))).entry;
+    const file = (id: string, u = b, h = at(book)) => api("GET", `/me/personal/bills/${id}/file`, { token: u.token, headers: h });
+    expect((await file(shared)).status).toBe(200);
+    expect((await file(own)).status).toBe(404);
+    await ok(api("DELETE", `/me/personal/books/${book}/members/${b.userId}`, { token: a.token }));
+    expect((await file(shared)).status).toBe(404);
+    // the owner tidies up: the file goes too
+    await ok(api("DELETE", `/me/personal/entries/${e._id}`, { token: a.token, headers: at(book) }));
+    expect((await file(shared, a)).status).toBe(404);
+  });
 });

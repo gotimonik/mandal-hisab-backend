@@ -59,7 +59,7 @@ describe("Personal Hisab books", () => {
 
   it("everyone starts with their main book, called Personal", async () => {
     const r = await ok(inBook(null, "GET", "/me/personal/books"));
-    expect(r.books).toEqual([{ _id: me.userId, name: "Personal", isMain: true }]);
+    expect(r.books).toEqual([{ _id: me.userId, name: "Personal", isMain: true, shared: false, mine: true }]);
     expect(r.activeId).toBe(me.userId);
   });
 

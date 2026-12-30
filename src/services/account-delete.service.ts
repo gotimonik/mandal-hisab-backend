@@ -6,6 +6,7 @@ import { badRequest, conflict } from "@/lib/errors";
 import type { AuthContext } from "@/lib/auth";
 import type { AttachmentRef } from "@/types/models";
 import { appleRevoke } from "@/lib/apple";
+import { leaveAllBooks } from "./personal-family.service";
 import { storage } from "./upload.service";
 
 /**
@@ -95,6 +96,10 @@ export async function deleteAccount(auth: AuthContext, _input: z.infer<typeof De
   // the other Mandals: the login goes, the member record stays (unlinked)
   await c.organizationMemberships.deleteMany({ userId });
   await c.members.updateMany({ userId }, { $set: { userId: null, updatedAt: new Date() } });
+
+  // the family books they joined, and their own other books: a family book goes to whoever has been
+  // in it longest; any other is deleted with everything in it
+  await leaveAllBooks(userId);
 
   // Personal Hisab, with the bill photos
   const bills = await c.personalBills.find({ userId, url: { $type: "string" } }, { projection: { url: 1 } }).toArray();

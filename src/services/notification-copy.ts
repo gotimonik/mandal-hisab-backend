@@ -202,6 +202,31 @@ const COPY = {
       body: [f.n("noted") ? "" : "एक मिनट में आज क्या खर्च किया और क्या मिला, लिख लें — इंटरनेट के बिना भी चलता है।", f.n("udharDue") ? `आज ${f.n("udharDue")} उधार की तारीख है।` : ""].filter(Boolean).join(" "),
     }),
   },
+  "personal.family.joined": {
+    en: (f) => ({ title: `${f.s("name")} joined ${f.s("book")}`, body: "They can now see this book and add their own spending." }),
+    gu: (f) => ({ title: `${f.s("name")} "${f.s("book")}" માં જોડાયા`, body: "હવે તેઓ આ ચોપડો જોઈ શકે છે અને પોતાનો ખર્ચ લખી શકે છે." }),
+    hi: (f) => ({ title: `${f.s("name")} "${f.s("book")}" में जुड़ गए`, body: "अब वे यह बही देख सकते हैं और अपना खर्च लिख सकते हैं।" }),
+  },
+  "personal.family.left": {
+    en: (f) => ({ title: `${f.s("name")} left ${f.s("book")}`, body: "What they added stays in the book." }),
+    gu: (f) => ({ title: `${f.s("name")} "${f.s("book")}" માંથી નીકળી ગયા`, body: "તેમણે લખેલી નોંધ ચોપડામાં રહેશે." }),
+    hi: (f) => ({ title: `${f.s("name")} "${f.s("book")}" से निकल गए`, body: "उनकी लिखी एंट्री बही में रहेंगी।" }),
+  },
+  "personal.family.removed": {
+    en: (f) => ({ title: `You are no longer in ${f.s("book")}`, body: `${f.s("name")} removed you from this family book. Your own hisab isn't touched.` }),
+    gu: (f) => ({ title: `તમે હવે "${f.s("book")}" માં નથી`, body: `${f.s("name")} એ તમને આ ફેમિલી ચોપડામાંથી કાઢ્યા છે. તમારો પોતાનો હિસાબ એમનો એમ છે.` }),
+    hi: (f) => ({ title: `आप अब "${f.s("book")}" में नहीं हैं`, body: `${f.s("name")} ने आपको इस फ़ैमिली बही से हटा दिया है। आपका अपना हिसाब वैसा ही है।` }),
+  },
+  "personal.family.deleted": {
+    en: (f) => ({ title: `${f.s("book")} was deleted`, body: `${f.s("name")} deleted this family book. Your own hisab isn't touched.` }),
+    gu: (f) => ({ title: `"${f.s("book")}" કાઢી નાખ્યો`, body: `${f.s("name")} એ આ ફેમિલી ચોપડો કાઢી નાખ્યો છે. તમારો પોતાનો હિસાબ એમનો એમ છે.` }),
+    hi: (f) => ({ title: `"${f.s("book")}" हटा दी गई`, body: `${f.s("name")} ने यह फ़ैमिली बही हटा दी है। आपका अपना हिसाब वैसा ही है।` }),
+  },
+  "personal.family.yours": {
+    en: (f) => ({ title: `${f.s("book")} is yours now`, body: "The person who made this family book deleted their account, so you look after it now." }),
+    gu: (f) => ({ title: `"${f.s("book")}" હવે તમારો છે`, body: "આ ફેમિલી ચોપડો બનાવનારે પોતાનું ખાતું કાઢી નાખ્યું છે, એટલે હવે તમે તેને સંભાળો છો." }),
+    hi: (f) => ({ title: `"${f.s("book")}" अब आपकी है`, body: "यह फ़ैमिली बही बनाने वाले ने अपना खाता हटा दिया है, इसलिए अब आप इसे संभालेंगे।" }),
+  },
   "personal.weekly": {
     en: (f) => ({ title: `Your week: ${f.m("spentPaise")} spent`, body: `${f.has("lessPaise") ? `${f.m("lessPaise")} less than last week.` : f.has("morePaise") ? `${f.m("morePaise")} more than last week.` : f.n("compared") ? "The same as last week." : "See where it went."}` }),
     gu: (f) => ({ title: `તમારું અઠવાડિયું: ${f.m("spentPaise")} ખર્ચ`, body: `${f.has("lessPaise") ? `ગયા અઠવાડિયા કરતાં ${f.m("lessPaise")} ઓછા.` : f.has("morePaise") ? `ગયા અઠવાડિયા કરતાં ${f.m("morePaise")} વધુ.` : f.n("compared") ? "ગયા અઠવાડિયા જેટલા જ." : "પૈસા ક્યાં ગયા તે જુઓ."}` }),

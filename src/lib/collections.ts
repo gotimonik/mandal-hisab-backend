@@ -314,6 +314,9 @@ async function createIndexes() {
     c.personalOccasions.createIndex({ userId: 1, from: -1 }),
     c.personalBills.createIndex({ userId: 1, month: 1 }),
     c.personalBooks.createIndex({ userId: 1, createdAt: 1 }),
+    // family books: the ones a person joined, and an invitation by its code
+    c.personalBooks.createIndex({ "members.userId": 1 }, { partialFilterExpression: { "members.userId": { $exists: true } } }),
+    c.personalBooks.createIndex({ "invite.code": 1 }, { unique: true, partialFilterExpression: { "invite.code": { $type: "string" } } }),
     // the daily clean-up: scanned bills never saved with an entry
     c.personalBills.createIndex({ entryId: 1, deletedAt: 1, createdAt: 1 }),
     // one personal entry per Mandal transaction (and part)

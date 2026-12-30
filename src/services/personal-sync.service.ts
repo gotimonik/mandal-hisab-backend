@@ -6,6 +6,7 @@ import type { AuthContext } from "@/lib/auth";
 import type { PersonalEntryDoc, PersonalReminderDoc } from "@/types/models";
 import { billRefOut } from "./personal-bills.service";
 import { listBooks, realUserId } from "./personal-books.service";
+import { familyOf } from "./personal-family.service";
 import { getMandalSync, syncMandal } from "./personal-mandal.service";
 import { listReminders } from "./personal-reminders.service";
 import { householdRaw } from "./personal-household.service";
@@ -48,6 +49,8 @@ const entryRaw = (e: PersonalEntryDoc) => ({
   bill: billRefOut(e.bill),
   source: e.source ? { organizationId: e.source.organizationId.toHexString(), kind: e.source.kind, part: e.source.part } : null,
   udhar: e.udhar ? { personId: e.udhar.personId.toHexString(), lineId: e.udhar.lineId.toHexString() } : null,
+  /** who added it (family books); null = the book's owner */
+  by: e.addedBy ? e.addedBy.toHexString() : null,
   createdAt: e.createdAt.toISOString(),
 });
 
@@ -108,7 +111,7 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
     full: !since,
     /** whose copy this is, and which book (the main book's id is the person's own id) */
     user: realUserId(auth).toHexString(),
-    book: { id: userId.toHexString(), name: auth.personal?.bookName ?? "Personal", isMain: auth.personal?.isMain ?? true },
+    book: { id: userId.toHexString(), name: auth.personal?.bookName ?? "Personal", isMain: auth.personal?.isMain ?? true, /** shared with the family: who is in it; null for any other book */ family: await familyOf(auth) },
     person: auth.user.name,
     wallets: wallets.wallets,
     categories: categories.categories,
@@ -118,7 +121,7 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
     reminderDocs: reminderDocs.map(reminderRaw),
     mandalSync,
     /** all the person's books (for switching, adding and renaming offline) */
-    books: { activeId: books.activeId.toHexString(), max: books.max, books: books.books.map((b) => ({ _id: b._id.toHexString(), name: b.name, isMain: b.isMain })) },
+    books: { activeId: books.activeId.toHexString(), max: books.max, books: books.books.map((b) => ({ _id: b._id.toHexString(), name: b.name, isMain: b.isMain, shared: b.shared, mine: b.mine })) },
     mandalNames: Object.fromEntries(orgs.map((o) => [o._id.toHexString(), o.name])),
     /** asked with mandals=1, main book only: my hisab in each Mandal I'm a member of (undefined = not asked) */
     mandals: mandals

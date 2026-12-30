@@ -10,6 +10,8 @@ import * as oc from "@/services/personal-occasions.service";
 import * as ms from "@/services/personal-mandal.service";
 import * as bills from "@/services/personal-bills.service";
 import * as books from "@/services/personal-books.service";
+import * as family from "@/services/personal-family.service";
+import { forbidden } from "@/lib/errors";
 import * as sync from "@/services/personal-sync.service";
 import type { ApiRequest } from "@/lib/http";
 import { BILL_MAX_BYTES, BILL_TOO_BIG, formFile } from "@/services/upload.service";
@@ -20,7 +22,17 @@ import { z } from "zod";
  * Mandal — the service filters every read and write by the caller's own user id.
  */
 /** The signed-in person, scoped to the book this request is about (X-Personal-Book; main book by default). */
-const pauth = async (req: ApiRequest) => books.withBook(await req.auth(), req.raw.headers.get("x-personal-book"));
+const pauth = async (req: ApiRequest) => {
+  const asked = req.raw.headers.get("x-personal-book");
+  const auth = await books.withBook(await req.auth(), asked);
+  const path = req.raw.nextUrl.pathname;
+  if (req.method !== "GET" && !/\/me\/personal\/books(\/|$)/.test(path)) {
+    // a change made for a book this person isn't in any more must never land in their main book
+    if (asked && /^[a-f0-9]{24}$/i.test(asked) && auth.personal!.bookId.toHexString() !== asked.toLowerCase()) throw forbidden("You are no longer in this book, so this change could not be saved");
+    if (books.isJoined(auth) && !books.joinedMay(req.method, path)) throw forbidden("Only the person who made this family book can change this");
+  }
+  return auth;
+};
 
 export function registerPersonalRoutes(r: Router) {
   const base = "/me/personal";
@@ -32,6 +44,13 @@ export function registerPersonalRoutes(r: Router) {
   r.delete(`${base}/books/:id`, async (req) => books.deleteBook(await pauth(req), parseObjectId(req.params.id, "Book"), await req.body(books.BookDeleteSchema)));
   // start a book afresh: its entries, udhar, household, occasions and reminders go; wallets, categories and budgets stay
   r.post(`${base}/books/:id/reset`, async (req) => books.resetBook(await pauth(req), parseObjectId(req.params.id, "Book"), await req.body(books.BookResetSchema)));
+
+  // family book: one book, several people (see personal-family.service)
+  r.post(`${base}/books/:id/invite`, async (req) => family.makeInvite(await req.auth(), parseObjectId(req.params.id, "Book"), await req.body(family.InviteSchema)));
+  r.delete(`${base}/books/:id/invite`, async (req) => family.stopInvite(await req.auth(), parseObjectId(req.params.id, "Book")));
+  r.delete(`${base}/books/:id/members/:userId`, async (req) => family.removePerson(await req.auth(), parseObjectId(req.params.id, "Book"), parseObjectId(req.params.userId, "Person")));
+  r.get(`${base}/family/:code`, async (req) => family.previewInvite(await req.auth(), req.params.code));
+  r.post(`${base}/family/:code`, async (req) => family.joinFamily(await req.auth(), req.params.code));
 
   // the phone's offline copy of the book (see personal-sync.service)
   r.get(`${base}/sync`, async (req) => sync.pull(await pauth(req), req.queryAs(sync.SyncQuery)));
