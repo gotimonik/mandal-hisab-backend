@@ -50,6 +50,10 @@ export interface UserDoc extends Timestamps {
   personalBudgetAlerts?: boolean;
   /** Personal Hisab: the evening push "did you note today's spending?" ("HH:MM", India time; null/absent = off). Main book only. */
   personalNudgeTime?: string | null;
+  /** the week's spending, pushed on Sunday evening (services/personal-weekly) */
+  personalWeekly?: boolean;
+  /** the Sunday it was last sent for */
+  personalWeeklySentOn?: Date | null;
   /** the day the evening push was last looked at (one a day) */
   personalNudgeSentOn?: Date | null;
   /** Personal Hisab: what a new entry starts with, so it needn't be picked every time. */

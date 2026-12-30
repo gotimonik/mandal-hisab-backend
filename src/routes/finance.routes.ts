@@ -1,5 +1,6 @@
 import { runPersonalReminders } from "@/services/personal-reminders.service";
 import { runEveningNudges } from "@/services/personal-nudge.service";
+import { runWeeklySummaries } from "@/services/personal-weekly.service";
 import { yearStatement, YearQuery } from "@/services/year-statement.service";
 import { cleanupOrphanBills } from "@/services/personal-bills.service";
 import { z } from "zod";
@@ -198,13 +199,17 @@ export function registerFinanceRoutes(r: Router) {
     const secret = env().CRON_SECRET;
     const h = req.raw.headers.get("authorization") ?? "";
     if (!secret || !safeEqual(h, `Bearer ${secret}`)) throw unauthorized("Invalid cron secret");
-    const [reminders, nudges] = await Promise.all([
+    const [reminders, nudges, weekly] = await Promise.all([
       runPersonalReminders(),
       runEveningNudges().catch((e) => {
         console.error("[personal-nudge]", e);
         return { nudgesSent: 0 };
       }),
+      runWeeklySummaries().catch((e) => {
+        console.error("[personal-weekly]", e);
+        return { weeklySent: 0 };
+      }),
     ]);
-    return { ...reminders, ...nudges };
+    return { ...reminders, ...nudges, ...weekly };
   });
 }

@@ -202,6 +202,11 @@ const COPY = {
       body: [f.n("noted") ? "" : "एक मिनट में आज क्या खर्च किया और क्या मिला, लिख लें — इंटरनेट के बिना भी चलता है।", f.n("udharDue") ? `आज ${f.n("udharDue")} उधार की तारीख है।` : ""].filter(Boolean).join(" "),
     }),
   },
+  "personal.weekly": {
+    en: (f) => ({ title: `Your week: ${f.m("spentPaise")} spent`, body: `${f.has("lessPaise") ? `${f.m("lessPaise")} less than last week.` : f.has("morePaise") ? `${f.m("morePaise")} more than last week.` : f.n("compared") ? "The same as last week." : "See where it went."}` }),
+    gu: (f) => ({ title: `તમારું અઠવાડિયું: ${f.m("spentPaise")} ખર્ચ`, body: `${f.has("lessPaise") ? `ગયા અઠવાડિયા કરતાં ${f.m("lessPaise")} ઓછા.` : f.has("morePaise") ? `ગયા અઠવાડિયા કરતાં ${f.m("morePaise")} વધુ.` : f.n("compared") ? "ગયા અઠવાડિયા જેટલા જ." : "પૈસા ક્યાં ગયા તે જુઓ."}` }),
+    hi: (f) => ({ title: `आपका हफ़्ता: ${f.m("spentPaise")} खर्च`, body: `${f.has("lessPaise") ? `पिछले हफ़्ते से ${f.m("lessPaise")} कम।` : f.has("morePaise") ? `पिछले हफ़्ते से ${f.m("morePaise")} ज़्यादा।` : f.n("compared") ? "पिछले हफ़्ते जितना ही।" : "देखें पैसा कहाँ गया।"}` }),
+  },
   "personal.budget.near": {
     en: (f) => ({ title: f.has("overall") ? "80% of your monthly budget used" : `80% of your ${phCat(f)} budget used`, body: `You've spent ${f.m("spentPaise")} of ${f.m("budgetPaise")} in ${f.month("month")}.` }),
     gu: (f) => ({ title: f.has("overall") ? "મહિનાના બજેટના 80% વપરાઈ ગયા" : `${phCat(f)} ના બજેટના 80% વપરાઈ ગયા`, body: `${f.month("month")} માં ${f.m("budgetPaise")} માંથી ${f.m("spentPaise")} ખર્ચાઈ ગયા છે.` }),

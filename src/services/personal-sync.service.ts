@@ -112,7 +112,7 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
     person: auth.user.name,
     wallets: wallets.wallets,
     categories: categories.categories,
-    settings: { monthlyBudgetPaise: categories.monthlyBudgetPaise, budgetAlerts: categories.budgetAlerts, nudgeTime: isMain ? (auth.user.personalNudgeTime ?? null) : null },
+    settings: { monthlyBudgetPaise: categories.monthlyBudgetPaise, budgetAlerts: categories.budgetAlerts, nudgeTime: isMain ? (auth.user.personalNudgeTime ?? null) : null, weekly: isMain && !!auth.user.personalWeekly },
     reminders,
     /** the same reminders as stored (the phone works out their status itself) */
     reminderDocs: reminderDocs.map(reminderRaw),

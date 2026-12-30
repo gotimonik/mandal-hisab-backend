@@ -751,6 +751,8 @@ export const SettingsSchema = z.object({
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a time")
     .nullable()
     .optional(),
+  /** the week's spending on Sunday evening (main book only) */
+  weekly: z.boolean().optional(),
 });
 
 /** The defaults a new entry starts with (a hidden wallet / category no longer counts). */
@@ -776,6 +778,10 @@ export async function updateSettings(auth: AuthContext, input: z.infer<typeof Se
     if (auth.personal && !auth.personal.isMain) throw badRequest("The evening reminder is set in your main book");
     await c.users.updateOne({ _id: auth.user._id }, { $set: { personalNudgeTime: input.nudgeTime, updatedAt: new Date() } });
   }
+  if (input.weekly !== undefined) {
+    if (auth.personal && !auth.personal.isMain) throw badRequest("The weekly summary is set in your main book");
+    await c.users.updateOne({ _id: auth.user._id }, { $set: { personalWeekly: input.weekly, updatedAt: new Date() } });
+  }
   if (input.defaultWalletId) {
     const w = await c.personalWallets.findOne({ _id: input.defaultWalletId, userId });
     if (!w) throw notFound("Wallet");
@@ -797,8 +803,8 @@ export async function updateSettings(auth: AuthContext, input: z.infer<typeof Se
   await writeBookSettings(userId, { $set: set });
   const u = await readBookSettings(userId);
   const d = await personalDefaults(userId);
-  const nudge = !auth.personal || auth.personal.isMain ? ((await c.users.findOne({ _id: auth.user._id }, { projection: { personalNudgeTime: 1 } }))?.personalNudgeTime ?? null) : null;
-  return { monthlyBudgetPaise: u?.personalMonthlyBudgetPaise ?? null, budgetAlerts: u?.personalBudgetAlerts !== false, nudgeTime: nudge, defaults: d };
+  const mine = !auth.personal || auth.personal.isMain ? await c.users.findOne({ _id: auth.user._id }, { projection: { personalNudgeTime: 1, personalWeekly: 1 } }) : null;
+  return { monthlyBudgetPaise: u?.personalMonthlyBudgetPaise ?? null, budgetAlerts: u?.personalBudgetAlerts !== false, nudgeTime: mine?.personalNudgeTime ?? null, weekly: !!mine?.personalWeekly, defaults: d };
 }
 
 /* ------------------------------------------------------------------ passbook */

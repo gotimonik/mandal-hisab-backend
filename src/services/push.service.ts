@@ -23,7 +23,7 @@ export const PushDeviceSchema = z.object({
 });
 
 /** Personal Hisab alerts a phone with `localReminders` rings itself — never pushed to it as well. */
-export const LOCAL_REMINDER_TYPES = new Set(["personal.reminder", "personal.collect", "personal.nudge"]);
+export const LOCAL_REMINDER_TYPES = new Set(["personal.reminder", "personal.collect", "personal.nudge", "personal.weekly"]);
 
 /**
  * The app registers its push token after sign-in (and whenever Firebase gives it a new one).
