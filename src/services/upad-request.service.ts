@@ -6,11 +6,12 @@ import { badRequest, conflict, forbidden, isDuplicateKeyError, notFound } from "
 import { todayIn } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
 import type { UpadRequestDoc } from "@/types/models";
-import { dateOnly, idempotencyKey, money, optText, rateString, reason } from "@/validators/common";
+import { dateOnly, idempotencyKey, money, objectId, optText, rateString, reason } from "@/validators/common";
 import { availableCashPaise } from "./account.service";
 import { fundLoanTotals, giveFundLoan } from "./fund-loan.service";
 import { notifyMember, notifyRoles } from "./notification.service";
 import { copy } from "./notification-copy";
+import { askGuarantor, guarantorToGive, namesOf, notifyGuarantorAsked } from "./upad-guarantor.service";
 import { assertCanAsk, notePassed, pendingInOrder, upadQueue } from "./upad-queue.service";
 
 /**
@@ -26,6 +27,8 @@ export { availableCashPaise };
 export const UpadRequestSchema = z.object({
   amount: money(),
   purpose: optText(300),
+  /** the member asked to stand guarantor (Mandals that use guarantors) */
+  guarantorId: objectId.optional(),
   idempotencyKey,
 });
 
@@ -43,6 +46,7 @@ export async function requestUpad(ctx: OrgContext, input: z.infer<typeof UpadReq
   const member = await c.members.findOne({ _id: memberId, organizationId: ctx.orgId }, { projection: { status: 1, name: 1 } });
   if (!member || member.status !== "active") throw forbidden("Only active members can request upad");
   const available = await assertCanAsk(ctx.org, input.amount);
+  const guarantor = await askGuarantor(ctx.org, memberId, input.guarantorId ?? null);
   const now = new Date();
   const doc: UpadRequestDoc = {
     _id: new ObjectId(),
@@ -51,6 +55,7 @@ export async function requestUpad(ctx: OrgContext, input: z.infer<typeof UpadReq
     requestedBy: ctx.user._id,
     amountPaise: input.amount,
     purpose: input.purpose,
+    guarantor,
     status: "pending",
     availableAtRequestPaise: available,
     decidedBy: null,
@@ -78,6 +83,7 @@ export async function requestUpad(ctx: OrgContext, input: z.infer<typeof UpadReq
     link: `/org/${ctx.orgId}/fund-loans`,
     dedupeKey: `upadreq:${doc._id}`,
   });
+  if (guarantor) await notifyGuarantorAsked(ctx.org, doc, member.name, ctx.user._id);
   return { request: doc, duplicate: false };
 }
 
@@ -90,13 +96,14 @@ export async function myUpadRequests(ctx: OrgContext) {
     fundLoanTotals(ctx.org),
   ]);
   const available = queue.money.cashPaise;
+  const names = await namesOf(ctx.orgId, items);
   // why "available" is less than the Mandal fund: upad already given out isn't cash in hand
   return {
     // their own place in the queue; nothing about who else is waiting
-    items: items.map((r) => ({ ...r, queue: queue.places.get(r._id.toHexString()) ?? null })),
+    items: items.map((r) => ({ ...r, guarantor: names(r), queue: queue.places.get(r._id.toHexString()) ?? null })),
     /** for someone about to ask: how many wait, for how much, and the money expected (if everyone pays on time) */
     waiting: { count: queue.list.length, askedPaise: queue.askedPaise, coming: queue.money.coming },
-    availablePaise: available, upadOutPaise: upad.outstandingPaise, fundPaise: available + upad.outstandingPaise, allowRequests: ctx.org.settings.fundLoans.allowMemberRequests, linked: !!memberId,
+    availablePaise: available, upadOutPaise: upad.outstandingPaise, fundPaise: available + upad.outstandingPaise, allowRequests: ctx.org.settings.fundLoans.allowMemberRequests, guarantorMode: ctx.org.settings.fundLoans.guarantor ?? "off", linked: !!memberId,
   };
 }
 
@@ -123,8 +130,10 @@ export async function listUpadRequests(ctx: OrgContext, q: z.infer<typeof UpadRe
   const members = await c.members.find({ _id: { $in: items.map((i) => i.memberId) } }, { projection: { name: 1, membershipNumber: 1, balancePaise: 1 } }).toArray();
   const available = queue.money.cashPaise;
   const upad = await fundLoanTotals(ctx.org);
+  const names = await namesOf(ctx.orgId, items, true);
   return {
-    items: items.map((i) => ({ ...i, member: members.find((m) => m._id.equals(i.memberId)) ?? null, queue: place(i), withinAvailable: i.amountPaise <= available })),
+    guarantorMode: ctx.org.settings.fundLoans.guarantor ?? "off",
+    items: items.map((i) => ({ ...i, guarantor: names(i), member: members.find((m) => m._id.equals(i.memberId)) ?? null, queue: place(i), withinAvailable: i.amountPaise <= available })),
     availablePaise: available,
     upadOutPaise: upad.outstandingPaise,
     fundPaise: available + upad.outstandingPaise,
@@ -150,6 +159,7 @@ export async function approveUpadRequest(ctx: OrgContext, id: ObjectId, input: z
   const queue = await pendingInOrder(ctx.orgId);
   const earlier = queue.slice(0, Math.max(0, queue.findIndex((r) => r._id.equals(id))));
   if (earlier.length > 0 && !input.outOfTurnReason) throw badRequest(`${earlier.length} ${earlier.length === 1 ? "member" : "members"} asked before this one. Say why this upad goes first`);
+  const guarantor = await guarantorToGive(ctx, req);
   // claim it first so the member can't cancel it while the upad is being given
   const claimed = await c.upadRequests.updateOne({ _id: id, status: "pending" }, { $set: { status: "approved", decidedBy: ctx.user._id, decidedAt: new Date(), updatedAt: new Date() } });
   if (claimed.modifiedCount !== 1) throw conflict("This request was just changed — refresh and try again");
@@ -163,7 +173,7 @@ export async function approveUpadRequest(ctx: OrgContext, id: ObjectId, input: z
       note: req.purpose ? `Requested: ${req.purpose}` : "Requested in the app",
       accountId: input.accountId,
       idempotencyKey: `upadreq:${id.toHexString()}`,
-    });
+    }, guarantor);
     await c.upadRequests.updateOne({ _id: id }, { $set: { loanId: loan._id, updatedAt: new Date() } });
     await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "upadRequest.approve", entityType: "upadRequest", entityId: id, after: { loanId: loan._id, number: loan.number } });
     if (earlier.length > 0) {

@@ -37,6 +37,7 @@ export async function moneyOn(orgId: ObjectId, memberId: ObjectId, session?: Cli
     ["upad", () => c.loans.countDocuments(live, one)],
     ["withdrawals", () => c.withdrawals.countDocuments(q, one)],
     ["an upad payment waiting to be checked", () => c.upadPaymentClaims.countDocuments({ ...q, status: "pending" }, one)],
+    ["the guarantee for someone's upad", () => c.fundLoans.countDocuments({ organizationId: orgId, "guarantor.memberId": memberId, status: "active" }, one)],
     ["donations", () => c.donations.countDocuments(live, one)],
   ];
   const counts: number[] = [];
@@ -58,6 +59,8 @@ export async function dropMemberRecord(orgId: ObjectId, memberId: ObjectId, sess
   await c.memberSchemeEnrollments.deleteMany(q, { session });
   await c.upadRequests.deleteMany(q, { session });
   await c.upadPaymentClaims.deleteMany(q, { session });
+  // someone counting on them as guarantor has to name another
+  await c.upadRequests.updateMany({ organizationId: orgId, status: "pending", "guarantor.memberId": memberId }, { $set: { guarantor: null } }, { session });
   await c.payments.deleteMany({ ...q, status: "rejected" }, { session });
   await c.loans.deleteMany({ ...q, status: "rejected" }, { session });
   await c.donations.updateMany({ ...q, status: "rejected" }, { $set: { memberId: null } }, { session });

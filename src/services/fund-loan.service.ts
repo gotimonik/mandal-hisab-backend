@@ -166,7 +166,8 @@ export const GiveLoanSchema = z.object({
   idempotencyKey,
 });
 
-export async function giveFundLoan(ctx: OrgContext, input: z.infer<typeof GiveLoanSchema>) {
+/** `guarantor`: who stands for it, already checked (upad-guarantor.service). */
+export async function giveFundLoan(ctx: OrgContext, input: z.infer<typeof GiveLoanSchema>, guarantor: FundLoanDoc["guarantor"] = null) {
   const c = await cols();
   const prior = await c.fundLoans.findOne({ organizationId: ctx.orgId, idempotencyKey: input.idempotencyKey });
   if (prior) return { loan: prior, duplicate: true };
@@ -229,6 +230,7 @@ export async function giveFundLoan(ctx: OrgContext, input: z.infer<typeof GiveLo
         installmentPlan: plan,
         accountId: account._id,
         note: input.note,
+        ...(guarantor ? { guarantor } : {}),
         status: "active",
         closedAt: null,
         idempotencyKey: input.idempotencyKey,
@@ -238,7 +240,7 @@ export async function giveFundLoan(ctx: OrgContext, input: z.infer<typeof GiveLo
         updatedAt: now,
       };
       await c.fundLoans.insertOne(doc, { session });
-      await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "fundLoan.give", entityType: "fundLoan", entityId: id, after: { number, memberId: member._id, amountPaise: input.amount, monthlyRate: rate, installmentPlan: plan } }, session);
+      await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "fundLoan.give", entityType: "fundLoan", entityId: id, after: { number, memberId: member._id, amountPaise: input.amount, monthlyRate: rate, installmentPlan: plan, ...(guarantor ? { guarantorId: guarantor.memberId } : {}) } }, session);
       return doc;
     });
     await refreshLoanDues(ctx.org, loan);
@@ -837,7 +839,9 @@ function installmentNow(org: Pick<OrganizationDoc, "settings">, l: FundLoanDoc) 
   return rest;
 }
 
-type LoanSummary = FundLoanDoc & {
+type LoanSummary = Omit<FundLoanDoc, "guarantor"> & {
+  /** who stands for it; agreedInApp false: put down by an admin */
+  guarantor: { memberId: ObjectId; name: string; agreedInApp: boolean } | null;
   member: { _id: ObjectId; name: string; membershipNumber: string } | null;
   interestDuePaise: number;
   unpaidMonths: string[];
@@ -858,7 +862,7 @@ async function summarize(org: Pick<OrganizationDoc, "_id" | "settings">, loans: 
   const byDaysIds = loans.filter((l) => isByDays(l) && l.status === "active").map((l) => l._id);
   const [dues, members, repayments] = await Promise.all([
     c.fundLoanDues.find({ organizationId: orgId, loanId: { $in: ids } }).sort({ period: 1 }).toArray(),
-    c.members.find({ _id: { $in: loans.map((l) => l.memberId) } }, { projection: { name: 1, membershipNumber: 1, upadAdvancePaise: 1 } }).toArray(),
+    c.members.find({ _id: { $in: loans.flatMap((l) => (l.guarantor ? [l.memberId, l.guarantor.memberId] : [l.memberId])) } }, { projection: { name: 1, membershipNumber: 1, upadAdvancePaise: 1 } }).toArray(),
     byDaysIds.length ? c.fundLoanPayments.find({ organizationId: orgId, loanId: { $in: byDaysIds }, status: "valid", principalPaise: { $gt: 0 } }, { projection: { loanId: 1, date: 1, principalPaise: 1 } }).toArray() : Promise.resolve([]),
   ]);
   const today = todayIn(org.settings.timezone);
@@ -877,6 +881,7 @@ async function summarize(org: Pick<OrganizationDoc, "_id" | "settings">, loans: 
     return {
       ...l,
       member: m ? { _id: m._id, name: m.name, membershipNumber: m.membershipNumber } : null,
+      guarantor: l.guarantor ? { memberId: l.guarantor.memberId, name: members.find((x) => x._id.equals(l.guarantor!.memberId))?.name ?? "—", agreedInApp: !l.guarantor.by } : null,
       interestDuePaise: unpaid.reduce((s, d) => s + d.interestPaise - d.paidPaise, 0),
       unpaidMonths: unpaid.map((d) => d.period),
       interestPaidPaise: ld.reduce((s, d) => s + d.paidPaise, 0),

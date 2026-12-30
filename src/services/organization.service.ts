@@ -136,6 +136,8 @@ export const UpdateOrgSchema = z.object({
         /** Absent (older app versions) = keep what is saved. */
         interestBy: z.enum(["month", "days"]).optional(),
         /** Absent (older app versions) = keep what is saved. */
+        guarantor: z.enum(["off", "optional", "required"]).optional(),
+        /** Absent (older app versions) = keep what is saved. */
         installments: z
           .object({
             enabled: z.boolean(),
@@ -545,6 +547,7 @@ export async function updateOrganization(ctx: OrgContext, input: z.infer<typeof 
         ...saved.fundLoans,
         installments: saved.fundLoans.installments ?? was.installments,
         interestBy: saved.fundLoans.interestBy ?? was.interestBy ?? "month",
+        guarantor: saved.fundLoans.guarantor ?? was.guarantor ?? "off",
       };
     }
     for (const [k, v] of Object.entries(saved)) if (v !== undefined) $set[`settings.${k}`] = v;

@@ -284,6 +284,26 @@ const COPY = {
     gu: (f) => ({ title: "ઉપાડની માંગણી", body: `${f.s("member")} એ ${f.m("amountPaise")} ઉપાડ માંગ્યો${f.has("purpose") ? ` — ${f.s("purpose")}` : ""}. ઉપાડમાં મંજૂર કે નામંજૂર કરો.` }),
     hi: (f) => ({ title: "उपाड़ की माँग", body: `${f.s("member")} ने ${f.m("amountPaise")} उपाड़ माँगा${f.has("purpose") ? ` — ${f.s("purpose")}` : ""}। उपाड़ में मंज़ूर या नामंज़ूर करें।` }),
   },
+  "upadGuarantor.asked": {
+    en: (f) => ({ title: `${f.s("member")} asks you to stand guarantor`, body: `For an upad of ${f.m("amountPaise")}${f.has("purpose") ? ` (${f.s("purpose")})` : ""}. Open the app to agree or say no.` }),
+    gu: (f) => ({ title: `${f.s("member")} તમને જામીન થવા કહે છે`, body: `${f.m("amountPaise")} ના ઉપાડ માટે${f.has("purpose") ? ` (${f.s("purpose")})` : ""}. હા કે ના કહેવા એપ ખોલો.` }),
+    hi: (f) => ({ title: `${f.s("member")} आपको ज़मानती बनने को कहते हैं`, body: `${f.m("amountPaise")} के उपाड़ के लिए${f.has("purpose") ? ` (${f.s("purpose")})` : ""}। हाँ या ना कहने के लिए ऐप खोलें।` }),
+  },
+  "upadGuarantor.agreed": {
+    en: (f) => ({ title: "The guarantor agreed", body: `${f.s("guarantor")} stands guarantor for ${f.s("member")}'s upad of ${f.m("amountPaise")}.` }),
+    gu: (f) => ({ title: "જામીને હા પાડી", body: `${f.s("member")} ના ${f.m("amountPaise")} ઉપાડ માટે ${f.s("guarantor")} જામીન છે.` }),
+    hi: (f) => ({ title: "ज़मानती ने हाँ कहा", body: `${f.s("member")} के ${f.m("amountPaise")} उपाड़ के लिए ${f.s("guarantor")} ज़मानती हैं।` }),
+  },
+  "upadGuarantor.declined": {
+    en: (f) => ({ title: "The guarantor said no", body: `${f.s("guarantor")} can't stand guarantor for your upad of ${f.m("amountPaise")}. You can ask someone else; your place in the queue stays.` }),
+    gu: (f) => ({ title: "જામીને ના પાડી", body: `તમારા ${f.m("amountPaise")} ઉપાડ માટે ${f.s("guarantor")} જામીન થઈ શકશે નહીં. બીજા કોઈને પૂછી શકો છો; લાઇનમાં તમારો નંબર એ જ રહેશે.` }),
+    hi: (f) => ({ title: "ज़मानती ने मना किया", body: `आपके ${f.m("amountPaise")} उपाड़ के लिए ${f.s("guarantor")} ज़मानती नहीं बन सकते। किसी और से पूछ सकते हैं; लाइन में आपका नंबर वही रहेगा।` }),
+  },
+  "upadGuarantor.set": {
+    en: (f) => ({ title: "You are down as guarantor", body: `The admin put you down as guarantor for ${f.s("member")}'s upad of ${f.m("amountPaise")}. If that isn't right, speak to the admin.` }),
+    gu: (f) => ({ title: "તમે જામીન તરીકે નોંધાયા છો", body: `એડમિને ${f.s("member")} ના ${f.m("amountPaise")} ઉપાડ માટે તમને જામીન તરીકે નોંધ્યા છે. આ ખોટું હોય તો એડમિન સાથે વાત કરો.` }),
+    hi: (f) => ({ title: "आप ज़मानती के रूप में दर्ज हैं", body: `एडमिन ने ${f.s("member")} के ${f.m("amountPaise")} उपाड़ के लिए आपको ज़मानती दर्ज किया है। यह गलत हो तो एडमिन से बात करें।` }),
+  },
   "upadRequest.rejected": {
     en: (f) => ({ title: "Upad request not approved", body: `Your request for ${f.m("amountPaise")} wasn't approved${reason(f) ? `: ${reason(f)}` : ""}.` }),
     gu: (f) => ({ title: "ઉપાડની માંગણી મંજૂર ન થઈ", body: `તમારી ${f.m("amountPaise")} ની માંગણી મંજૂર ન થઈ${reason(f) ? `: ${reason(f)}` : ""}.` }),

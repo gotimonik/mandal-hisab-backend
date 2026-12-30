@@ -25,6 +25,7 @@ import * as wd from "@/services/withdrawal.service";
 import * as cash from "@/services/cashbook.service";
 import * as fl from "@/services/fund-loan.service";
 import * as reshare from "@/services/interest-reshare.service";
+import * as guar from "@/services/upad-guarantor.service";
 import * as ur from "@/services/upad-request.service";
 import * as ui from "@/services/upad-interest.service";
 import * as mp from "@/services/member-payments.service";
@@ -166,7 +167,7 @@ export function registerSavingsRoutes(r: Router) {
 
   /* ---------------- loans from the Mandal fund */
   r.get("/orgs/:orgId/fund-loans", async (req) => fl.listFundLoans(await req.org("members.view"), req.queryAs(fl.FundLoanListQuery)));
-  r.post("/orgs/:orgId/fund-loans", async (req) => fl.giveFundLoan(await req.org("withdrawals.record", W), await req.body(fl.GiveLoanSchema)));
+  r.post("/orgs/:orgId/fund-loans", async (req) => guar.giveWithGuarantor(await req.org("withdrawals.record", W), await req.body(guar.GiveWithGuarantorSchema)));
   r.get("/orgs/:orgId/fund-loans/month", async (req) => {
     const ctx = await req.org("installments.view");
     return fl.fundLoanMonth(ctx, req.query.get("month") ?? undefined);
@@ -226,6 +227,13 @@ export function registerSavingsRoutes(r: Router) {
   r.get("/orgs/:orgId/me/upad-requests", async (req) => ur.myUpadRequests(await req.org("self.view")));
   r.post("/orgs/:orgId/me/upad-requests", async (req) => ur.requestUpad(await req.org("self.view", W), await req.body(ur.UpadRequestSchema)));
   r.post("/orgs/:orgId/me/upad-requests/:id/cancel", async (req) => ur.cancelMyUpadRequest(await req.org("self.view", W), parseObjectId(req.params.id, "Request")));
+  /* guarantors: the member names one, the guarantor answers, the admin can note it for someone without a login */
+  r.get("/orgs/:orgId/me/guarantor-choices", async (req) => guar.guarantorChoices(await req.org("self.view")));
+  r.get("/orgs/:orgId/me/guarantees", async (req) => guar.myGuarantees(await req.org("self.view")));
+  r.post("/orgs/:orgId/me/guarantees/:id", async (req) => guar.answerGuarantee(await req.org("self.view", W), parseObjectId(req.params.id, "Request"), await req.body(guar.AnswerSchema)));
+  r.post("/orgs/:orgId/me/upad-requests/:id/guarantor", async (req) => guar.changeMyGuarantor(await req.org("self.view", W), parseObjectId(req.params.id, "Request"), await req.body(guar.NameSchema)));
+  r.post("/orgs/:orgId/upad-requests/:id/guarantor", async (req) => guar.setRequestGuarantor(await req.org("withdrawals.record", W), parseObjectId(req.params.id, "Request"), await req.body(guar.NameSchema)));
+  r.post("/orgs/:orgId/fund-loans/:id/guarantor", async (req) => guar.setLoanGuarantor(await req.org("withdrawals.record", W), parseObjectId(req.params.id, "Upad"), await req.body(guar.LoanGuarantorSchema)));
   r.get("/orgs/:orgId/upad-requests", async (req) => ur.listUpadRequests(await req.org("withdrawals.record"), req.queryAs(ur.UpadRequestListQuery)));
   r.post("/orgs/:orgId/upad-requests/:id/approve", async (req) => ur.approveUpadRequest(await req.org("withdrawals.record", W), parseObjectId(req.params.id, "Request"), await req.body(ur.ApproveUpadSchema)));
   /** put a waiting request earlier in the queue (with a reason everyone can read) */

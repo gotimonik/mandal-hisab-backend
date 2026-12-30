@@ -3,7 +3,7 @@ import { COPY_KEYS, copy, renderCopy, type Lang } from "@/services/notification-
 
 /** Realistic details for every notification type. */
 const SAMPLE = {
-  amountPaise: 150_000, payer: "Rahul Patel", member: "Rahul Patel", name: "Asha Desai", purpose: "hapta", note: "Ganpati donation", scheme: "Diwali fund", method: "cash",
+  amountPaise: 150_000, payer: "Rahul Patel", guarantor: "Asha Desai", member: "Rahul Patel", name: "Asha Desai", purpose: "hapta", note: "Ganpati donation", scheme: "Diwali fund", method: "cash",
   reason: "Amount doesn't match the cash book", days: 3, period: "Nov 2026", dueDate: "2026-11-05T00:00:00.000Z", lateDays: 7, change: "due_date",
   loan: "LN/2026-27/0003", sequence: 4, rate: "12", fromDate: "2026-12-01T00:00:00.000Z", number: "UPAD/2026-27/0002", fromMonth: "2026-12",
   interestPaise: 15_000, principalPaise: 100_000, periodMonth: "2026-10", balancePaise: 820_000, payee: "Shree Decorators", category: "Festival",

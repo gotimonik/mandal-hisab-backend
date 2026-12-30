@@ -279,6 +279,7 @@ async function createIndexes() {
     // one open request per member at a time
     c.upadRequests.createIndex({ organizationId: 1, memberId: 1 }, { unique: true, partialFilterExpression: { status: "pending" }, name: "one_pending_upad_request" }),
     c.upadRequests.createIndex({ organizationId: 1, status: 1, createdAt: -1 }),
+    c.fundLoans.createIndex({ organizationId: 1, "guarantor.memberId": 1 }, { partialFilterExpression: { "guarantor.memberId": { $exists: true } }, name: "guarantor" }),
     c.upadPaymentClaims.createIndex({ organizationId: 1, idempotencyKey: 1 }, { unique: true }),
     c.upadPaymentClaims.createIndex({ organizationId: 1, status: 1, createdAt: -1 }),
     c.upadPaymentClaims.createIndex({ organizationId: 1, memberId: 1, createdAt: -1 }),

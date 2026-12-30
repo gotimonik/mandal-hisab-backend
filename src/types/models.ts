@@ -156,6 +156,8 @@ export interface OrganizationSettings {
      *    part cycles after a repayment are charged for their days (upad-cycle.ts)
      */
     interestBy?: "month" | "days";
+    /** Another member stands guarantor for an upad: not used, may be named, or must have agreed before it is given (upad-guarantor.service) */
+    guarantor?: "off" | "optional" | "required";
     /** When on, every new upad must be returned in `count` equal monthly installments (with the interest). */
     installments: { enabled: boolean; count: number; /** only upad of more than this (paise); 0 = every upad */ minAmountPaise: number };
   };
@@ -950,6 +952,8 @@ export interface FundLoanDoc {
   installmentPlan?: UpadInstallmentPlan | null;
   accountId: Id;
   note?: string;
+  /** the member who stands guarantor; `by`: the admin who put them down (absent: they agreed in the app) */
+  guarantor?: { memberId: Id; at: Date; by?: Id } | null;
   status: "active" | "closed" | "cancelled";
   closedAt?: Date | null;
   cancelReason?: string;
@@ -1077,6 +1081,16 @@ export interface UpadInterestPaymentDoc {
 }
 
 /** A member's request for upad, approved (→ a FundLoanDoc) or rejected by an admin. */
+/** A member asked to stand guarantor for someone's upad. */
+export interface UpadGuarantorAsk {
+  memberId: Id;
+  status: "asked" | "agreed" | "declined";
+  askedAt: Date;
+  answeredAt?: Date;
+  /** an admin noted the answer of someone without a login */
+  notedBy?: Id;
+}
+
 export interface UpadRequestDoc {
   _id: Id;
   organizationId: Id;
@@ -1092,6 +1106,8 @@ export interface UpadRequestDoc {
   decidedBy?: Id | null;
   decidedAt?: Date | null;
   loanId?: Id | null;
+  /** the member who stands guarantor, and what they answered */
+  guarantor?: UpadGuarantorAsk | null;
   /** its place among the waiting requests (earlier = first); absent: when it was asked (upad-queue.service) */
   queueAt?: Date;
   /** put earlier by an admin (the latest time) */
