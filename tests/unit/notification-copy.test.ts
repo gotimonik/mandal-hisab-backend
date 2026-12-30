@@ -7,7 +7,7 @@ const SAMPLE = {
   reason: "Amount doesn't match the cash book", days: 3, period: "Nov 2026", dueDate: "2026-11-05T00:00:00.000Z", lateDays: 7, change: "due_date",
   loan: "LN/2026-27/0003", sequence: 4, rate: "12", fromDate: "2026-12-01T00:00:00.000Z", number: "UPAD/2026-27/0002", fromMonth: "2026-12",
   interestPaise: 15_000, principalPaise: 100_000, periodMonth: "2026-10", balancePaise: 820_000, payee: "Shree Decorators", category: "Festival",
-  status: "active", netPaise: 1_250_000, savingsPaise: 1_200_000, mandalSharePaise: 80_000, upadOwedPaise: 30_000, upadPaise: 30_000, availablePaise: 50_000, date: "2026-11-15T00:00:00.000Z", time: "18:30", place: "Patel Samaj Hall, Surat", events: "Navratri planning",
+  status: "active", netPaise: 1_250_000, savingsPaise: 1_200_000, mandalSharePaise: 80_000, upadOwedPaise: 30_000, upadPaise: 30_000, availablePaise: 50_000, date: "2026-11-15T00:00:00.000Z", question: "Raise the hapta to ₹1,000?", endsOn: "2026-11-20T00:00:00.000Z", yesNo: 1, yes: 9, no: 3, total: 12, time: "18:30", place: "Patel Samaj Hall, Surat", events: "Navratri planning",
 };
 
 describe("notification copy", () => {

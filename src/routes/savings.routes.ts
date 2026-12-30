@@ -32,6 +32,7 @@ import { guardFor } from "@/services/collect-guard.service";
 import * as collect from "@/services/member-collect.service";
 import * as orgService from "@/services/organization.service";
 import * as meetings from "@/services/meeting.service";
+import * as polls from "@/services/poll.service";
 import { formFile, MEETING_PHOTO_MAX_BYTES, MEETING_PHOTO_TOO_BIG } from "@/services/upload.service";
 import { optText } from "@/validators/common";
 import { monthHistory, MonthHistoryQuery } from "@/services/month-dues.service";
@@ -236,6 +237,18 @@ export function registerSavingsRoutes(r: Router) {
   /* ---------------- meet-ups: every member sees them; the admin calls or cancels one (members are notified) */
   r.get("/orgs/:orgId/meetings", async (req) => meetings.listMeetings(await req.org("org.view")));
   r.post("/orgs/:orgId/meetings", async (req) => meetings.createMeeting(await req.org("org.settings.manage", W), await req.body(meetings.MeetingSchema)));
+  /* member voting */
+  r.get("/orgs/:orgId/polls", async (req) => polls.listPolls(await req.org("org.view")));
+  r.get("/orgs/:orgId/polls/waiting", async (req) => polls.pollsWaiting(await req.org("org.view")));
+  r.post("/orgs/:orgId/polls", async (req) => polls.createPoll(await req.org("org.settings.manage", W), await req.body(polls.PollSchema)));
+  r.post("/orgs/:orgId/polls/:id/vote", async (req) => polls.castVote(await req.org("org.view", W), parseObjectId(req.params.id, "Vote"), await req.body(polls.VoteSchema)));
+  r.post("/orgs/:orgId/polls/:id/enter", async (req) => polls.enterVote(await req.org("org.settings.manage", W), parseObjectId(req.params.id, "Vote"), await req.body(polls.VoteForSchema)));
+  r.post("/orgs/:orgId/polls/:id/remind", async (req) => polls.remindPoll(await req.org("org.settings.manage", W), parseObjectId(req.params.id, "Vote")));
+  r.post("/orgs/:orgId/polls/:id/close", async (req) => polls.closePoll(await req.org("org.settings.manage", W), parseObjectId(req.params.id, "Vote")));
+  r.post("/orgs/:orgId/polls/:id/cancel", async (req) => {
+    const b = await req.body(z.object({ reason: z.string().trim().max(300).optional() }));
+    return polls.cancelPoll(await req.org("org.settings.manage", W), parseObjectId(req.params.id, "Vote"), b.reason);
+  });
   /* meeting mode: whoever may record payments runs it */
   r.post("/orgs/:orgId/meetings/start", async (req) => meetings.startMeeting(await req.org("payments.record", W)));
   r.get("/orgs/:orgId/meetings/:id/run", async (req) => meetings.meetingRun(await req.org("payments.record"), parseObjectId(req.params.id, "Meeting")));

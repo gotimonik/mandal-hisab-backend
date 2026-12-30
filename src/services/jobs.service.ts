@@ -54,6 +54,10 @@ async function runForOrg(org: OrganizationDoc, now: Date, report: JobReport) {
     for (const m of withAdvance) await applyUpadAdvance(org, m._id);
   }
 
+  // votes that ended: close them and tell everyone the result
+  const { finishEndedPolls } = await import("./poll.service");
+  await finishEndedPolls(org, today);
+
   // 1. generation
   const schemes = await c.haptaSchemes.find({ organizationId: org._id, status: "active" }).toArray();
   const horizon = horizonFor(org, today);

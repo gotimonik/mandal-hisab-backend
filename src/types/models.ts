@@ -1133,6 +1133,34 @@ export interface MeetingDoc {
   updatedAt: Date;
 }
 
+/** A question put to the Mandal's members (services/poll.service.ts). */
+export interface PollDoc {
+  _id: Id;
+  organizationId: Id;
+  question: string;
+  details?: string;
+  /** null: Yes (0) / No (1) */
+  options: string[] | null;
+  secret: boolean;
+  /** the last day to vote (UTC midnight) */
+  endsOn: Date;
+  status: "open" | "closed" | "cancelled";
+  /** open voting: one per member. Always empty when secret. */
+  votes: { memberId: Id; option: number; at: Date; by: Id; /** entered by an admin, for a member without the app */ entered?: boolean }[];
+  /** secret voting: who has voted and the totals, never who chose what */
+  voted: Id[];
+  counts: number[];
+  /** how many could vote when it closed */
+  eligible?: number;
+  cancelReason?: string;
+  closedAt?: Date;
+  closedBy?: Id;
+  createdBy: Id;
+  idempotencyKey: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** A member reports paying upad interest / returning upad; an admin verifies (→ FundLoanPaymentDoc) or rejects. */
 export interface UpadPaymentClaimDoc {
   _id: Id;

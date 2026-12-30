@@ -35,6 +35,7 @@ import type {
   UpadRequestDoc,
   UpadPaymentClaimDoc,
   MeetingDoc,
+  PollDoc,
   UpadInterestPaymentDoc,
   PersonalWalletDoc,
   PersonalCategoryDoc,
@@ -82,6 +83,7 @@ export interface Collections {
   upadRequests: Collection<UpadRequestDoc>;
   upadPaymentClaims: Collection<UpadPaymentClaimDoc>;
   meetings: Collection<MeetingDoc>;
+  polls: Collection<PollDoc>;
   upadInterestPayments: Collection<UpadInterestPaymentDoc>;
   /* Personal Hisab — one person's own money, keyed by userId (never by a Mandal) */
   personalWallets: Collection<PersonalWalletDoc>;
@@ -131,6 +133,7 @@ export const COLLECTION_NAMES: (keyof Collections)[] = [
   "upadRequests",
   "upadPaymentClaims",
   "meetings",
+  "polls",
   "upadInterestPayments",
   "personalWallets",
   "personalCategories",
@@ -282,6 +285,9 @@ async function createIndexes() {
     c.upadPaymentClaims.createIndex({ organizationId: 1, reference: 1 }, { partialFilterExpression: { method: "upi" }, name: "upi_reference" }),
     c.meetings.createIndex({ organizationId: 1, idempotencyKey: 1 }, { unique: true }),
     c.meetings.createIndex({ organizationId: 1, date: 1, time: 1 }),
+    c.polls.createIndex({ organizationId: 1, idempotencyKey: 1 }, { unique: true }),
+    c.polls.createIndex({ organizationId: 1, createdAt: -1 }),
+    c.polls.createIndex({ organizationId: 1, status: 1, endsOn: 1 }),
     c.upadInterestPayments.createIndex({ organizationId: 1, idempotencyKey: 1 }, { unique: true }),
     c.upadInterestPayments.createIndex({ organizationId: 1, memberId: 1, createdAt: -1 }),
     c.fundLoanPayments.createIndex({ organizationId: 1, groupId: 1 }, { partialFilterExpression: { groupId: { $type: "objectId" } } }),

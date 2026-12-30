@@ -377,6 +377,23 @@ const COPY = {
     hi: (f) => ({ title: "मंडल की मीटिंग रद्द", body: `${meetingWhen(f)} को ${f.s("place")} में रखी गई मंडल की मीटिंग रद्द कर दी गई है${reason(f) ? `: ${reason(f)}` : ""}।` }),
   },
 
+  /* ---- member voting */
+  "poll.new": {
+    en: (f) => ({ title: "Your vote is needed", body: `${f.s("question")}\nVote by ${f.d("endsOn")}.` }),
+    gu: (f) => ({ title: "તમારો મત આપો", body: `${f.s("question")}\n${f.d("endsOn")} સુધીમાં મત આપો.` }),
+    hi: (f) => ({ title: "अपना वोट दें", body: `${f.s("question")}\n${f.d("endsOn")} तक वोट दें।` }),
+  },
+  "poll.remind": {
+    en: (f) => ({ title: "You haven't voted yet", body: `${f.s("question")}\nVote by ${f.d("endsOn")}.` }),
+    gu: (f) => ({ title: "તમારો મત હજી બાકી છે", body: `${f.s("question")}\n${f.d("endsOn")} સુધીમાં મત આપો.` }),
+    hi: (f) => ({ title: "आपका वोट अभी बाकी है", body: `${f.s("question")}\n${f.d("endsOn")} तक वोट दें।` }),
+  },
+  "poll.result": {
+    en: (f) => ({ title: "Voting result", body: `${f.s("question")}\n${!f.n("total") ? "Nobody voted." : f.n("yesNo") ? `Yes ${f.n("yes")}, No ${f.n("no")}.` : f.has("winner") ? `Most votes: ${f.s("winner")} (${f.n("votes")}).` : "It is a tie."}` }),
+    gu: (f) => ({ title: "મતદાનનું પરિણામ", body: `${f.s("question")}\n${!f.n("total") ? "કોઈએ મત આપ્યો નથી." : f.n("yesNo") ? `હા ${f.n("yes")}, ના ${f.n("no")}.` : f.has("winner") ? `સૌથી વધુ મત: ${f.s("winner")} (${f.n("votes")}).` : "સરખા મત મળ્યા છે."}` }),
+    hi: (f) => ({ title: "वोटिंग का नतीजा", body: `${f.s("question")}\n${!f.n("total") ? "किसी ने वोट नहीं दिया।" : f.n("yesNo") ? `हाँ ${f.n("yes")}, नहीं ${f.n("no")}।` : f.has("winner") ? `सबसे ज़्यादा वोट: ${f.s("winner")} (${f.n("votes")})।` : "बराबर वोट मिले हैं।"}` }),
+  },
+
   "membership.request": {
     en: (f) => ({ title: "New join request", body: `${f.s("name")} wants to join. Approve or decline in Users & joining.` }),
     gu: (f) => ({ title: "જોડાવાની નવી વિનંતી", body: `${f.s("name")} જોડાવા માંગે છે. વપરાશકર્તાઓ અને જોડાણમાં મંજૂર કે નામંજૂર કરો.` }),
