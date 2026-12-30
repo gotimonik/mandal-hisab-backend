@@ -8,6 +8,8 @@ import { memberInsights } from "@/services/member-insights.service";
 import { meetingSheet, MeetingSheetQuery } from "@/services/meeting-sheet.service";
 import { voiceMatch, VoiceMatchQuery } from "@/services/voice-match.service";
 import * as monthClose from "@/services/month-close.service";
+import { MoveUpadSchema, moveUpadRequest } from "@/services/upad-queue.service";
+import * as routine from "@/services/month-routine.service";
 import { listChanges } from "@/services/changes.service";
 import { z } from "zod";
 import { csvResponse, type Router } from "@/lib/http";
@@ -87,6 +89,9 @@ export function registerSavingsRoutes(r: Router) {
   r.get("/orgs/:orgId/month-close", async (req) => monthClose.monthCloseStatus(await req.org("payments.view"), req.queryAs(monthClose.MonthQuery)));
   r.post("/orgs/:orgId/month-close", async (req) => monthClose.closeMonth(await req.org("org.settings.manage", W), await req.body(monthClose.CloseSchema)));
   r.post("/orgs/:orgId/month-close/reopen", async (req) => monthClose.reopenMonth(await req.org("org.settings.manage", W), await req.body(monthClose.ReopenSchema)));
+  /** the month step by step (collect, remind, check, cash, summary, close), and noting the steps the hisab can't see */
+  r.get("/orgs/:orgId/month-routine", async (req) => routine.monthRoutine(await req.org("payments.view"), req.queryAs(routine.RoutineQuery)));
+  r.post("/orgs/:orgId/month-routine", async (req) => routine.markRoutine(await req.org("payments.record", W), await req.body(routine.RoutineMarkSchema)));
   /** voice entry: which members the spoken words name */
   r.get("/orgs/:orgId/members-voice-match", async (req) => voiceMatch(await req.org("payments.record"), req.queryAs(VoiceMatchQuery).q));
   /** collection day: what has come in today, by cash / UPI */
@@ -222,6 +227,8 @@ export function registerSavingsRoutes(r: Router) {
   r.post("/orgs/:orgId/me/upad-requests/:id/cancel", async (req) => ur.cancelMyUpadRequest(await req.org("self.view", W), parseObjectId(req.params.id, "Request")));
   r.get("/orgs/:orgId/upad-requests", async (req) => ur.listUpadRequests(await req.org("withdrawals.record"), req.queryAs(ur.UpadRequestListQuery)));
   r.post("/orgs/:orgId/upad-requests/:id/approve", async (req) => ur.approveUpadRequest(await req.org("withdrawals.record", W), parseObjectId(req.params.id, "Request"), await req.body(ur.ApproveUpadSchema)));
+  /** put a waiting request earlier in the queue (with a reason everyone can read) */
+  r.post("/orgs/:orgId/upad-requests/:id/move", async (req) => moveUpadRequest(await req.org("withdrawals.record", W), parseObjectId(req.params.id, "Request"), await req.body(MoveUpadSchema)));
   r.post("/orgs/:orgId/upad-requests/:id/reject", async (req) => {
     const b = await req.body(z.object({ reason }));
     return ur.rejectUpadRequest(await req.org("withdrawals.record", W), parseObjectId(req.params.id, "Request"), b.reason);

@@ -203,12 +203,12 @@ describe("members requesting upad", () => {
     asha = u;
   });
 
-  it("can only ask for what the Mandal has available, one open request at a time", async () => {
+  it("can only ask for what the Mandal can have within a year, one open request at a time", async () => {
     const mine = await ok(api("GET", `/orgs/${o.orgId}/me/upad-requests`, { token: asha.token }));
     expect(mine.availablePaise).toBe(200_000);
-    const over = await req(asha.token, "2500");
+    const over = await req(asha.token, "250000");
     expect(over.status).toBe(400);
-    expect(over.error?.message).toMatch(/₹2,000\.00 is available/);
+    expect(over.error?.message).toMatch(/more than the Mandal can have/);
     const r = await ok(req(asha.token, "1500", "School fees"));
     expect(r.request).toMatchObject({ status: "pending", amountPaise: 150_000, availableAtRequestPaise: 200_000 });
     expect((await req(asha.token, "100")).status).toBe(409); // already one pending

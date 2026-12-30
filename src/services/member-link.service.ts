@@ -4,13 +4,12 @@ import { env } from "@/config/env";
 import { cols } from "@/lib/collections";
 import { audit } from "@/lib/audit";
 import { z } from "zod";
-import { badRequest, conflict, forbidden, isDuplicateKeyError, notFound } from "@/lib/errors";
-import { formatMoney } from "@/lib/currency";
+import { conflict, forbidden, isDuplicateKeyError, notFound } from "@/lib/errors";
 import type { UpadRequestDoc } from "@/types/models";
 import { idempotencyKey, money, optText } from "@/validators/common";
-import { availableCashPaise } from "./account.service";
 import { notifyRoles } from "./notification.service";
 import { copy } from "./notification-copy";
+import { assertCanAsk, upadQueue } from "./upad-queue.service";
 import { safeEqual } from "@/lib/crypto";
 import { rateLimit } from "@/lib/rate-limit";
 import { todayIn } from "@/lib/dates";
@@ -111,6 +110,8 @@ export async function publicMemberHisab(token: string) {
     memberMandalShare(org._id, member._id),
     c.upadRequests.find({ organizationId: org._id, memberId: member._id }).sort({ createdAt: -1 }).limit(1).toArray(),
   ]);
+  // their place in the upad queue, while a request waits
+  const place = requests[0]?.status === "pending" ? ((await upadQueue(org)).places.get(requests[0]._id.toHexString()) ?? null) : null;
   const savingsPaise = member.balancePaise ?? 0;
   const upadOwedPaise = loans.reduce((t, l) => t + l.outstandingPaise, 0);
   const interestDuePaise = dues.interest?.toPayPaise ?? 0;
@@ -149,7 +150,7 @@ export async function publicMemberHisab(token: string) {
     /** asking for upad from the link: allowed when the Mandal takes requests; the latest request */
     upadRequest: {
       allowed: org.status === "active" && member.status === "active" && !!org.settings.fundLoans.allowMemberRequests,
-      latest: requests[0] ? { status: requests[0].status, amountPaise: requests[0].amountPaise, purpose: requests[0].purpose ?? null, createdAt: requests[0].createdAt, decidedAt: requests[0].decidedAt ?? null, reason: requests[0].decisionReason ?? null } : null,
+      latest: requests[0] ? { status: requests[0].status, amountPaise: requests[0].amountPaise, purpose: requests[0].purpose ?? null, createdAt: requests[0].createdAt, decidedAt: requests[0].decidedAt ?? null, reason: requests[0].decisionReason ?? null, queue: place } : null,
     },
   };
 }
@@ -159,7 +160,7 @@ export const LinkUpadRequestSchema = z.object({ amount: money(), purpose: optTex
 /**
  * Ask for upad from the private link, without signing in — the same request as from the app, so
  * it waits for an admin to approve it (approving gives the upad) or reject it. The admins are
- * told at once. One open request at a time; no more than the cash the Mandal has.
+ * told at once. One open request at a time; it waits in the upad queue like the others.
  */
 export async function linkUpadRequest(token: string, input: z.infer<typeof LinkUpadRequestSchema>) {
   const { member, org } = await resolveLink(token, "member-link-req", 5);
@@ -169,8 +170,7 @@ export async function linkUpadRequest(token: string, input: z.infer<typeof LinkU
   const c = await cols();
   const prior = await c.upadRequests.findOne({ organizationId: org._id, idempotencyKey: input.idempotencyKey });
   if (prior) return { ok: true, duplicate: true };
-  const available = await availableCashPaise(org._id);
-  if (input.amount > available) throw badRequest(available > 0 ? `Only ${formatMoney(available, org.settings.currency)} is available in the Mandal right now` : "The Mandal has no cash available for upad right now");
+  const available = await assertCanAsk(org, input.amount);
   const now = new Date();
   const doc: UpadRequestDoc = {
     _id: new ObjectId(),

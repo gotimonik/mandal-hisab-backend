@@ -250,6 +250,13 @@ export interface OrganizationDoc extends Timestamps {
   statusReason?: string;
   createdBy: Id;
   settings: OrganizationSettings;
+  /** The monthly routine (month-routine.service): what the hisab can't know by itself. */
+  routine?: {
+    /** who was sent a reminder, and when (the latest for each) */
+    reminded?: { memberId: Id; at: Date }[];
+    /** by month (YYYY-MM) */
+    months?: Record<string, { cash?: { countedPaise: number; bookPaise: number; at: Date; byName: string }; summaryAt?: Date }>;
+  };
 }
 
 export type OrgRole = "admin" | "manager" | "member";
@@ -1085,6 +1092,12 @@ export interface UpadRequestDoc {
   decidedBy?: Id | null;
   decidedAt?: Date | null;
   loanId?: Id | null;
+  /** its place among the waiting requests (earlier = first); absent: when it was asked (upad-queue.service) */
+  queueAt?: Date;
+  /** put earlier by an admin (the latest time) */
+  moved?: { from: number; to: number; reason: string; byName: string; at: Date };
+  /** each time someone went ahead of it, and why */
+  passedBy?: { at: Date; reason: string; byName: string }[];
   idempotencyKey: string;
   createdAt: Date;
   updatedAt: Date;

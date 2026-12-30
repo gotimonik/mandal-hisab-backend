@@ -68,6 +68,8 @@ export async function monthCloseStatus(ctx: OrgContext, q: z.infer<typeof MonthQ
     /** what stops the close (nothing else does: unpaid hapta stays due and is collected later) */
     blockers: [...(!ended ? ["notEnded"] : []), ...(toVerify > 0 ? ["toVerify"] : [])],
     toVerify,
+    /** of those, payments towards upad (answered on the Upad page) */
+    toVerifyUpad: pendingClaims,
     haptaUnpaid: { paise: unpaid[0]?.paise ?? 0, members: unpaid[0]?.members.length ?? 0 },
     collected: { paise: receipts[0]?.paise ?? 0, receipts: receipts[0]?.n ?? 0 },
     cashPaise,

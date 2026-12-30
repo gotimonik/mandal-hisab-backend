@@ -32,6 +32,8 @@ const ACTIONS = [
   "monthly_hapta.start_changed",
   "account.adjustment",
   "org.money_reset",
+  "upadRequest.move",
+  "upadRequest.outOfTurn",
   "month.close",
   "month.reopen",
 ] as const;
@@ -53,7 +55,9 @@ export async function listChanges(ctx: OrgContext) {
     c.fundLoans.find({ _id: { $in: ids("fundLoan") } }, { projection: { memberId: 1, principalPaise: 1, number: 1 } }).toArray(),
     c.withdrawals.find({ _id: { $in: ids("withdrawal") } }, { projection: { memberId: 1, amountPaise: 1 } }).toArray(),
   ]);
+  const inRequest = (l: { after?: unknown }) => oid((l.after as { memberId?: unknown } | null | undefined)?.memberId);
   const memberIds = [
+    ...logs.filter((l) => l.entityType === "upadRequest").map(inRequest).filter((x): x is ObjectId => !!x),
     ...ids("member"),
     ...payments.map((p) => p.memberId).filter((x): x is ObjectId => !!x),
     ...loans.map((l) => l.memberId),
@@ -72,6 +76,7 @@ export async function listChanges(ctx: OrgContext) {
       let amountPaise = amountIn(l.after) ?? amountIn(l.before);
       let ref: string | null = null;
       if (l.entityType === "member") member = name(oid(l.entityId));
+      else if (l.entityType === "upadRequest") member = name(inRequest(l));
       else if (l.entityType === "payment") {
         const p = find(payments, l.entityId);
         member = p ? (name(p.memberId) ?? p.payerName ?? null) : null;

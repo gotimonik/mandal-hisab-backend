@@ -1,4 +1,3 @@
-import { formatMoney } from "@/lib/currency";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { cols } from "@/lib/collections";
@@ -7,16 +6,18 @@ import { badRequest, conflict, forbidden, isDuplicateKeyError, notFound } from "
 import { todayIn } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
 import type { UpadRequestDoc } from "@/types/models";
-import { dateOnly, idempotencyKey, money, optText, rateString } from "@/validators/common";
+import { dateOnly, idempotencyKey, money, optText, rateString, reason } from "@/validators/common";
 import { availableCashPaise } from "./account.service";
 import { fundLoanTotals, giveFundLoan } from "./fund-loan.service";
 import { notifyMember, notifyRoles } from "./notification.service";
 import { copy } from "./notification-copy";
+import { assertCanAsk, notePassed, pendingInOrder, upadQueue } from "./upad-queue.service";
 
 /**
  * Members ask for upad from the app; an admin approves (which gives the upad) or rejects.
- * A request can't be more than the cash the Mandal has available — checked when the request is
- * made, and again when it is approved (the Mandal never lends more cash than it holds).
+ * A request can be for more than the cash there is now: it waits in the queue (upad-queue.service)
+ * until there is enough. The cash is checked when it is approved: the Mandal never lends more than
+ * it holds.
  * One open request per member at a time.
  */
 
@@ -41,8 +42,7 @@ export async function requestUpad(ctx: OrgContext, input: z.infer<typeof UpadReq
   if (prior) return { request: prior, duplicate: true };
   const member = await c.members.findOne({ _id: memberId, organizationId: ctx.orgId }, { projection: { status: 1, name: 1 } });
   if (!member || member.status !== "active") throw forbidden("Only active members can request upad");
-  const available = await availableCashPaise(ctx.orgId);
-  if (input.amount > available) throw badRequest(available > 0 ? `Only ${formatMoney(available, ctx.org.settings.currency)} is available in the Mandal right now` : "The Mandal has no cash available for upad right now");
+  const available = await assertCanAsk(ctx.org, input.amount);
   const now = new Date();
   const doc: UpadRequestDoc = {
     _id: new ObjectId(),
@@ -84,13 +84,20 @@ export async function requestUpad(ctx: OrgContext, input: z.infer<typeof UpadReq
 export async function myUpadRequests(ctx: OrgContext) {
   const memberId = ctx.membership.memberId;
   const c = await cols();
-  const [items, available, upad] = await Promise.all([
+  const [items, queue, upad] = await Promise.all([
     memberId ? c.upadRequests.find({ organizationId: ctx.orgId, memberId }).sort({ createdAt: -1 }).limit(50).toArray() : Promise.resolve([] as UpadRequestDoc[]),
-    availableCashPaise(ctx.orgId),
+    upadQueue(ctx.org),
     fundLoanTotals(ctx.org),
   ]);
+  const available = queue.money.cashPaise;
   // why "available" is less than the Mandal fund: upad already given out isn't cash in hand
-  return { items, availablePaise: available, upadOutPaise: upad.outstandingPaise, fundPaise: available + upad.outstandingPaise, allowRequests: ctx.org.settings.fundLoans.allowMemberRequests, linked: !!memberId };
+  return {
+    // their own place in the queue; nothing about who else is waiting
+    items: items.map((r) => ({ ...r, queue: queue.places.get(r._id.toHexString()) ?? null })),
+    /** for someone about to ask: how many wait, for how much, and the money expected (if everyone pays on time) */
+    waiting: { count: queue.list.length, askedPaise: queue.askedPaise, coming: queue.money.coming },
+    availablePaise: available, upadOutPaise: upad.outstandingPaise, fundPaise: available + upad.outstandingPaise, allowRequests: ctx.org.settings.fundLoans.allowMemberRequests, linked: !!memberId,
+  };
 }
 
 export async function cancelMyUpadRequest(ctx: OrgContext, id: ObjectId) {
@@ -109,10 +116,15 @@ export async function listUpadRequests(ctx: OrgContext, q: z.infer<typeof UpadRe
   const filter: Record<string, unknown> = { organizationId: ctx.orgId };
   if (q.status !== "all") filter.status = q.status;
   const items = await c.upadRequests.find(filter).sort({ createdAt: -1 }).limit(200).toArray();
+  const queue = await upadQueue(ctx.org);
+  // the waiting ones in the order of the queue, before everything already decided
+  const place = (i: UpadRequestDoc) => queue.places.get(i._id.toHexString()) ?? null;
+  items.sort((a, b) => (place(a)?.place ?? Infinity) - (place(b)?.place ?? Infinity) || b.createdAt.getTime() - a.createdAt.getTime());
   const members = await c.members.find({ _id: { $in: items.map((i) => i.memberId) } }, { projection: { name: 1, membershipNumber: 1, balancePaise: 1 } }).toArray();
-  const [available, upad] = await Promise.all([availableCashPaise(ctx.orgId), fundLoanTotals(ctx.org)]);
+  const available = queue.money.cashPaise;
+  const upad = await fundLoanTotals(ctx.org);
   return {
-    items: items.map((i) => ({ ...i, member: members.find((m) => m._id.equals(i.memberId)) ?? null, withinAvailable: i.amountPaise <= available })),
+    items: items.map((i) => ({ ...i, member: members.find((m) => m._id.equals(i.memberId)) ?? null, queue: place(i), withinAvailable: i.amountPaise <= available })),
     availablePaise: available,
     upadOutPaise: upad.outstandingPaise,
     fundPaise: available + upad.outstandingPaise,
@@ -123,6 +135,8 @@ export const ApproveUpadSchema = z.object({
   monthlyRate: rateString.optional(),
   date: dateOnly.optional(),
   accountId: z.string().optional(),
+  /** needed when others asked earlier and are still waiting: why this one goes first (everyone can read it) */
+  outOfTurnReason: reason.optional().or(z.literal("").transform(() => undefined)),
   /** first installment month (YYYY-MM), when the upad gets installments */
   installmentStartMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM").optional(),
 });
@@ -133,6 +147,9 @@ export async function approveUpadRequest(ctx: OrgContext, id: ObjectId, input: z
   const req = await c.upadRequests.findOne({ _id: id, organizationId: ctx.orgId });
   if (!req) throw notFound("Request");
   if (req.status !== "pending") throw conflict(`This request is already ${req.status}`);
+  const queue = await pendingInOrder(ctx.orgId);
+  const earlier = queue.slice(0, Math.max(0, queue.findIndex((r) => r._id.equals(id))));
+  if (earlier.length > 0 && !input.outOfTurnReason) throw badRequest(`${earlier.length} ${earlier.length === 1 ? "member" : "members"} asked before this one. Say why this upad goes first`);
   // claim it first so the member can't cancel it while the upad is being given
   const claimed = await c.upadRequests.updateOne({ _id: id, status: "pending" }, { $set: { status: "approved", decidedBy: ctx.user._id, decidedAt: new Date(), updatedAt: new Date() } });
   if (claimed.modifiedCount !== 1) throw conflict("This request was just changed — refresh and try again");
@@ -149,6 +166,10 @@ export async function approveUpadRequest(ctx: OrgContext, id: ObjectId, input: z
     });
     await c.upadRequests.updateOne({ _id: id }, { $set: { loanId: loan._id, updatedAt: new Date() } });
     await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "upadRequest.approve", entityType: "upadRequest", entityId: id, after: { loanId: loan._id, number: loan.number } });
+    if (earlier.length > 0) {
+      await audit({ organizationId: ctx.orgId, actorId: ctx.user._id, action: "upadRequest.outOfTurn", entityType: "upadRequest", entityId: id, after: { memberId: req.memberId, place: earlier.length + 1 }, reason: input.outOfTurnReason });
+      await notePassed(ctx, earlier, input.outOfTurnReason!, id.toHexString());
+    }
     return { ok: true, loanId: loan._id, number: loan.number };
   } catch (e) {
     // couldn't give it (e.g. not enough cash any more) → back to pending

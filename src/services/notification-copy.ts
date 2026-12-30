@@ -289,6 +289,11 @@ const COPY = {
     gu: (f) => ({ title: "ઉપાડની માંગણી મંજૂર ન થઈ", body: `તમારી ${f.m("amountPaise")} ની માંગણી મંજૂર ન થઈ${reason(f) ? `: ${reason(f)}` : ""}.` }),
     hi: (f) => ({ title: "उपाड़ की माँग मंज़ूर नहीं हुई", body: `आपकी ${f.m("amountPaise")} की माँग मंज़ूर नहीं हुई${reason(f) ? `: ${reason(f)}` : ""}।` }),
   },
+  "upadRequest.passed": {
+    en: (f) => ({ title: "Someone goes before you for upad", body: `Another member was put before you in the upad queue. Reason: ${f.s("reason")}. See your place in My upad.` }),
+    gu: (f) => ({ title: "ઉપાડમાં તમારી પહેલાં બીજા સભ્ય", body: `ઉપાડની લાઇનમાં બીજા સભ્યને તમારી પહેલાં મૂક્યા. કારણ: ${f.s("reason")}. તમારો નંબર મારા ઉપાડમાં જુઓ.` }),
+    hi: (f) => ({ title: "उपाड़ में आपसे पहले दूसरे सदस्य", body: `उपाड़ की लाइन में दूसरे सदस्य को आपसे पहले रखा गया। कारण: ${f.s("reason")}। अपना नंबर मेरे उपाड़ में देखें।` }),
+  },
   "fundLoan.given": {
     en: (f) => ({ title: "Upad given to you", body: `${f.m("amountPaise")} upad (${f.s("number")}). Interest: ${f.s("rate")}% a month, from ${f.month("fromMonth")}.${f.has("installments") ? ` Return it in ${f.s("installments")} monthly installments of ${f.m("installmentPaise")}, with the interest.` : ""}` }),
     gu: (f) => ({ title: "તમને ઉપાડ મળ્યો", body: `${f.m("amountPaise")} ઉપાડ (${f.s("number")}). વ્યાજ: માસિક ${f.s("rate")}%, ${f.month("fromMonth")} થી.${f.has("installments") ? ` ઉપાડ ${f.s("installments")} માસિક હપ્તામાં, દર મહિને ${f.m("installmentPaise")} વ્યાજ સાથે ભરવાનો રહેશે.` : ""}` }),

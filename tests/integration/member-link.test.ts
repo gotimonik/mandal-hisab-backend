@@ -76,7 +76,7 @@ describe("member hisab link", () => {
     expect((await ask("2000")).status).toBe(403);
 
     await ok(api("PATCH", `/orgs/${o.orgId}`, { token: t, body: { settings: { fundLoans: { defaultMonthlyRate: "1", dueDay: 10, allowMemberRequests: true } } } }));
-    expect((await ask("20000")).status).toBe(400); // more than the Mandal has
+    expect((await ask("20000")).status).toBe(400); // more than the Mandal can have (no hapta set up)
     await ok(ask("2000"));
     expect((await ask("1000")).status).toBe(409); // one at a time
 
