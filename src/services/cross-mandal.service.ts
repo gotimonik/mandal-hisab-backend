@@ -246,8 +246,8 @@ export async function myMandals(auth: AuthContext) {
   const orgs = (await myOrgs(auth)).filter((x) => x.perms.has("self.view"));
   const { refreshFundLoanDues, installmentDueByMember } = await import("./fund-loan.service");
   const items = await Promise.all(
-    orgs.map(async ({ org, membership }) => {
-      const base = { _id: org._id, name: org.name, logoUrl: org.logoUrl ?? null, status: org.status, role: membership.role, currency: org.settings.currency ?? "INR" };
+    orgs.map(async ({ org, membership, perms }) => {
+      const base = { _id: org._id, name: org.name, logoUrl: org.logoUrl ?? null, status: org.status, role: membership.role, currency: org.settings.currency ?? "INR", /** may record what members pay (e.g. from a payment screenshot) */ canCollect: org.status === "active" && perms.has("payments.record") };
       const memberId = membership.memberId;
       if (!memberId) return { ...base, linked: false as const };
       const today = todayIn(org.settings.timezone);

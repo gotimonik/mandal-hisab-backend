@@ -55,6 +55,10 @@ describe("across my Mandals", () => {
     expect(res.items).toHaveLength(1);
     expect(res.items[0]).toMatchObject({ name: "Hisab One", linked: true, member: { name: "Chirag Joshi" } });
     expect(typeof res.items[0].savingsPaise).toBe("number");
+    // only someone who may record payments is offered "a member paid"
+    expect(res.items[0].canCollect).toBe(false);
+    const mine = await ok(api("GET", `/me/mandals`, { token: a.admin.token }));
+    expect(mine.items.find((x: { _id: string }) => x._id === a.orgId).canCollect).toBe(true);
     expect(res.items[0].payNowPaise).toBe(res.items[0].haptaDuePaise + res.items[0].upadInterestDuePaise + res.items[0].upadInstallmentDuePaise);
     // the next hapta not yet due (or none)
     const next = res.items[0].nextHapta;
