@@ -6,8 +6,9 @@ import { requireOrgAccess, type AuthContext, type OrgContext } from "@/lib/auth"
 import { permissionsFor } from "@/lib/permissions";
 import { withSettingsDefaults } from "@/lib/org-defaults";
 import { badRequest, notFound } from "@/lib/errors";
-import { formatDateOnly, todayIn } from "@/lib/dates";
+import { clampedDate, formatDateOnly, todayIn } from "@/lib/dates";
 import type { MemberDoc, OrganizationDoc } from "@/types/models";
+import { rateInterest } from "./member-interest.service";
 import { createMember } from "./member.service";
 
 /*
@@ -252,7 +253,7 @@ export async function myMandals(auth: AuthContext) {
       if (!memberId) return { ...base, linked: false as const };
       const today = todayIn(org.settings.timezone);
       await refreshFundLoanDues(org);
-      const [member, ledger, dues, loans, interest, instMap, next] = await Promise.all([
+      const [member, ledger, dues, loans, interest, instMap, running, next] = await Promise.all([
         c.members.findOne({ _id: memberId, organizationId: org._id }, { projection: { name: 1, membershipNumber: 1, status: 1 } }),
         c.memberLedger.aggregate<{ s: number }>([{ $match: { organizationId: org._id, memberId } }, { $group: { _id: null, s: { $sum: { $subtract: ["$creditPaise", "$debitPaise"] } } } }]).toArray(),
         c.installments
@@ -271,6 +272,7 @@ export async function myMandals(auth: AuthContext) {
           ])
           .toArray(),
         installmentDueByMember(org, [memberId]),
+        c.fundLoans.find({ organizationId: org._id, memberId, status: "active" }, { projection: { outstandingPaise: 1, monthlyRate: 1, installmentPlan: 1 } }).toArray(),
         // the next hapta not yet due (for "next: ₹500 on 10 Jan")
         c.installments.findOne({ organizationId: org._id, memberId, state: "active", dueDate: { $gt: today } }, { sort: { dueDate: 1 }, projection: { dueDate: 1, amountPaise: 1, penaltyPaise: 1, paidPaise: 1, penaltyPaidPaise: 1 } }),
       ]);
@@ -278,6 +280,18 @@ export async function myMandals(auth: AuthContext) {
       const haptaDuePaise = dues[0]?.s ?? 0;
       const upadInterestDuePaise = interest[0]?.s ?? 0;
       const upadInstallmentDuePaise = instMap.get(memberId.toHexString()) ?? 0;
+      // next month's upad payment: the interest, and the installment where there is a plan (this month's is in what is due now)
+      const upadDay = clampedDate(today.getUTCFullYear(), today.getUTCMonth() + 1, org.settings.fundLoans.dueDay);
+      let nextUpadPaise = 0;
+      let owedNow = upadInstallmentDuePaise;
+      for (const l of running) {
+        // what is due now is taken as returned by then
+        const now = l.installmentPlan ? Math.min(owedNow, l.outstandingPaise) : 0;
+        owedNow -= now;
+        const left = l.outstandingPaise - now;
+        nextUpadPaise += rateInterest(left, l.monthlyRate);
+        if (l.installmentPlan && formatDateOnly(upadDay).slice(0, 7) >= l.installmentPlan.firstMonth) nextUpadPaise += Math.min(left, l.installmentPlan.amountPaise);
+      }
       return {
         ...base,
         linked: true as const,
@@ -292,6 +306,8 @@ export async function myMandals(auth: AuthContext) {
         payNowPaise: haptaDuePaise + upadInterestDuePaise + upadInstallmentDuePaise,
         /** the next hapta coming up (not yet due) */
         nextHapta: next ? { dueDate: formatDateOnly(next.dueDate), amountPaise: Math.max(0, next.amountPaise + next.penaltyPaise - next.paidPaise - next.penaltyPaidPaise) } : null,
+        /** next month's upad interest and installment, as things stand */
+        nextUpad: nextUpadPaise > 0 ? { dueDate: formatDateOnly(upadDay), amountPaise: nextUpadPaise } : null,
       };
     }),
   );

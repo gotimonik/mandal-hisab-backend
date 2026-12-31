@@ -589,7 +589,7 @@ const upiApp = z.enum(UPI_APPS).nullable();
 /** a savings goal on a wallet: how much, and by when (optional); null takes it off */
 const goal = z.object({ target: money(), by: dateOnly.nullable().optional() }).nullable();
 export const WalletSchema = z.object({ name: walletName, kind: z.enum(WALLET_KINDS).default("cash"), upiApp: upiApp.optional(), openingBalance: money({ allowZero: true }).default(0), goal: goal.optional(), /** made offline on the phone */ id: objectId.optional() });
-export const WalletUpdateSchema = z.object({ name: walletName.optional(), kind: z.enum(WALLET_KINDS).optional(), upiApp: upiApp.optional(), openingBalance: money({ allowZero: true }).optional(), isArchived: z.boolean().optional(), goal: goal.optional() });
+export const WalletUpdateSchema = z.object({ name: walletName.optional(), kind: z.enum(WALLET_KINDS).optional(), upiApp: upiApp.optional(), openingBalance: money({ allowZero: true }).optional(), /** the same in paise, and it may be below zero: what "correct the balance" works out */ openingPaise: z.number().int().min(-1e13).max(1e13).optional(), isArchived: z.boolean().optional(), goal: goal.optional() });
 const goalDoc = (g: z.infer<typeof goal> | undefined) => (g ? { targetPaise: g.target, by: g.by ?? null } : null);
 
 const nameTaken = (what: string) => conflict(`You already have a ${what} with this name`);
@@ -636,6 +636,7 @@ export async function updateWallet(auth: AuthContext, id: ObjectId, input: z.inf
     else unset.upiApp = "";
   }
   if (input.openingBalance !== undefined) set.openingBalancePaise = input.openingBalance;
+  if (input.openingPaise !== undefined) set.openingBalancePaise = input.openingPaise;
   if (input.isArchived !== undefined) set.isArchived = input.isArchived;
   if (input.goal !== undefined) {
     if (input.goal) set.goal = goalDoc(input.goal);
@@ -770,6 +771,8 @@ export const SettingsSchema = z.object({
     .optional(),
   /** the week's spending on Sunday evening (main book only) */
   weekly: z.boolean().optional(),
+  /** the day the salary comes, 1–31; 0 = no fixed day; null turns "you can spend today" off */
+  salaryDay: z.number().int().min(0).max(31).nullable().optional(),
 });
 
 /** The defaults a new entry starts with (a hidden wallet / category no longer counts). */
@@ -791,6 +794,7 @@ export async function updateSettings(auth: AuthContext, input: z.infer<typeof Se
   const set: Record<string, unknown> = { updatedAt: new Date() };
   if (input.monthlyBudget !== undefined) set.personalMonthlyBudgetPaise = input.monthlyBudget || null;
   if (input.budgetAlerts !== undefined) set.personalBudgetAlerts = input.budgetAlerts;
+  if (input.salaryDay !== undefined) set.personalSalaryDay = input.salaryDay;
   if (input.nudgeTime !== undefined) {
     if (auth.personal && !auth.personal.isMain) throw badRequest("The evening reminder is set in your main book");
     await c.users.updateOne({ _id: auth.user._id }, { $set: { personalNudgeTime: input.nudgeTime, updatedAt: new Date() } });
@@ -821,7 +825,7 @@ export async function updateSettings(auth: AuthContext, input: z.infer<typeof Se
   const u = await readBookSettings(userId);
   const d = await personalDefaults(userId);
   const mine = !auth.personal || auth.personal.isMain ? await c.users.findOne({ _id: auth.user._id }, { projection: { personalNudgeTime: 1, personalWeekly: 1 } }) : null;
-  return { monthlyBudgetPaise: u?.personalMonthlyBudgetPaise ?? null, budgetAlerts: u?.personalBudgetAlerts !== false, nudgeTime: mine?.personalNudgeTime ?? null, weekly: !!mine?.personalWeekly, defaults: d };
+  return { monthlyBudgetPaise: u?.personalMonthlyBudgetPaise ?? null, budgetAlerts: u?.personalBudgetAlerts !== false, nudgeTime: mine?.personalNudgeTime ?? null, weekly: !!mine?.personalWeekly, salaryDay: u?.personalSalaryDay ?? null, defaults: d };
 }
 
 /* ------------------------------------------------------------------ passbook */

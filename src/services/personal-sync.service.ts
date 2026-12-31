@@ -115,7 +115,7 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
     person: auth.user.name,
     wallets: wallets.wallets,
     categories: categories.categories,
-    settings: { monthlyBudgetPaise: categories.monthlyBudgetPaise, budgetAlerts: categories.budgetAlerts, nudgeTime: isMain ? (auth.user.personalNudgeTime ?? null) : null, weekly: isMain && !!auth.user.personalWeekly },
+    settings: { monthlyBudgetPaise: categories.monthlyBudgetPaise, budgetAlerts: categories.budgetAlerts, nudgeTime: isMain ? (auth.user.personalNudgeTime ?? null) : null, weekly: isMain && !!auth.user.personalWeekly, salaryDay: auth.user.personalSalaryDay ?? null },
     reminders,
     /** the same reminders as stored (the phone works out their status itself) */
     reminderDocs: reminderDocs.map(reminderRaw),
@@ -129,7 +129,7 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
           at: serverTime.toISOString(),
           items: mandals.items.flatMap((m) =>
             m.linked
-              ? [{ organizationId: m._id.toHexString(), name: m.name, currency: m.currency, savingsPaise: m.savingsPaise, upadPaise: m.upadPaise, haptaDuePaise: m.haptaDuePaise, haptaDueMonths: m.haptaDueMonths, upadInterestDuePaise: m.upadInterestDuePaise, upadInstallmentDuePaise: m.upadInstallmentDuePaise, payNowPaise: m.payNowPaise, nextHapta: m.nextHapta }]
+              ? [{ organizationId: m._id.toHexString(), name: m.name, currency: m.currency, savingsPaise: m.savingsPaise, upadPaise: m.upadPaise, haptaDuePaise: m.haptaDuePaise, haptaDueMonths: m.haptaDueMonths, upadInterestDuePaise: m.upadInterestDuePaise, upadInstallmentDuePaise: m.upadInstallmentDuePaise, payNowPaise: m.payNowPaise, nextHapta: m.nextHapta, nextUpad: m.nextUpad }]
               : [],
           ),
         }

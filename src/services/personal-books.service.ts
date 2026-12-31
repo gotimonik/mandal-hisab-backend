@@ -21,7 +21,7 @@ import { storage } from "./upload.service";
 
 export const MAX_BOOKS = 10;
 export const MAIN_BOOK_NAME = "Personal";
-const SETTINGS = ["personalSetupAt", "personalMonthlyBudgetPaise", "personalBudgetAlerts", "personalDefaults"] as const;
+const SETTINGS = ["personalSetupAt", "personalMonthlyBudgetPaise", "personalBudgetAlerts", "personalSalaryDay", "personalDefaults"] as const;
 
 const bookName = z.string().trim().min(1, "Enter a name").max(40, "Keep the name under 40 characters");
 export const BookSchema = z.object({ name: bookName });
@@ -75,6 +75,7 @@ export async function withBook(auth: AuthContext, requested: string | null | und
     personalSetupAt: book.personalSetupAt,
     personalMonthlyBudgetPaise: book.personalMonthlyBudgetPaise ?? null,
     personalBudgetAlerts: book.personalBudgetAlerts,
+    personalSalaryDay: book.personalSalaryDay ?? null,
     personalDefaults: book.personalDefaults ?? null,
     // copying Mandal money in is for the main book only
     personalMandalSync: null,

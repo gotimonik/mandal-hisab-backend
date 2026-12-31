@@ -48,6 +48,8 @@ export interface UserDoc extends Timestamps {
   personalMonthlyBudgetPaise?: number | null;
   /** Personal Hisab: push when spending reaches 80 % / goes over a budget (absent = on). */
   personalBudgetAlerts?: boolean;
+  /** "You can spend today": the day of the month the salary comes (0 = no fixed day: planned to the end of the month; null / absent = not set up) */
+  personalSalaryDay?: number | null;
   /** Personal Hisab: the evening push "did you note today's spending?" ("HH:MM", India time; null/absent = off). Main book only. */
   personalNudgeTime?: string | null;
   /** the week's spending, pushed on Sunday evening (services/personal-weekly) */
@@ -1310,6 +1312,8 @@ export interface PersonalBookDoc extends Timestamps {
   personalSetupAt?: Date;
   personalMonthlyBudgetPaise?: number | null;
   personalBudgetAlerts?: boolean;
+  /** "You can spend today": the day of the month the salary comes (0 = no fixed day: planned to the end of the month; null / absent = not set up) */
+  personalSalaryDay?: number | null;
   personalDefaults?: { walletId?: Id | null; expenseCategoryId?: Id | null; incomeCategoryId?: Id | null } | null;
 }
 
