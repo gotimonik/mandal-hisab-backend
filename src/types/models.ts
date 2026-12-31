@@ -1407,6 +1407,29 @@ export interface PersonalUdharDoc extends Timestamps {
   isArchived: boolean;
 }
 
+/** A loan from a bank, finance company or jeweller (personal-loans.service). */
+export interface PersonalLoanDoc extends Timestamps {
+  _id: Id;
+  /** the book (main book = the person's own id) */
+  userId: Id;
+  name: string;
+  kind: "home" | "vehicle" | "gold" | "personal" | "education" | "business" | "other";
+  /** left to pay on `asOf` */
+  leftPaise: number;
+  asOf: Date;
+  /** % a year */
+  rate: number;
+  /** null: only the interest each month */
+  emiPaise: number | null;
+  dueDay: number;
+  categoryId: Id | null;
+  walletId: Id | null;
+  /** EMIs noted as spending: "YYYY-MM" → the entry */
+  paid: Record<string, { entryId: Id; amountPaise: number; date: Date }>;
+  /** paid over and above the EMI; entryId null = not noted in the spending */
+  extras: { _id: Id; amountPaise: number; date: Date; entryId: Id | null }[];
+}
+
 /** An occasion's budget (Diwali, a wedding, a trip): spending between two days, against last time. */
 export interface PersonalOccasionDoc extends Timestamps {
   _id: Id;

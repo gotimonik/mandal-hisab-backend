@@ -44,6 +44,7 @@ import type {
   PersonalHouseholdDoc,
   PersonalUdharDoc,
   PersonalOccasionDoc,
+  PersonalLoanDoc,
   PersonalBillDoc,
   PersonalBookDoc,
 } from "@/types/models";
@@ -93,6 +94,7 @@ export interface Collections {
   personalHousehold: Collection<PersonalHouseholdDoc>;
   personalUdhar: Collection<PersonalUdharDoc>;
   personalOccasions: Collection<PersonalOccasionDoc>;
+  personalLoans: Collection<PersonalLoanDoc>;
   personalBills: Collection<PersonalBillDoc>;
   personalBooks: Collection<PersonalBookDoc>;
 }
@@ -142,6 +144,7 @@ export const COLLECTION_NAMES: (keyof Collections)[] = [
   "personalHousehold",
   "personalUdhar",
   "personalOccasions",
+  "personalLoans",
   "personalBills",
   "personalBooks",
 ];
@@ -312,6 +315,7 @@ async function createIndexes() {
     c.personalHousehold.createIndex({ userId: 1, createdAt: 1 }),
     c.personalUdhar.createIndex({ userId: 1, updatedAt: -1 }),
     c.personalOccasions.createIndex({ userId: 1, from: -1 }),
+    c.personalLoans.createIndex({ userId: 1, createdAt: 1 }),
     c.personalBills.createIndex({ userId: 1, month: 1 }),
     c.personalBooks.createIndex({ userId: 1, createdAt: 1 }),
     // family books: the ones a person joined, and an invitation by its code

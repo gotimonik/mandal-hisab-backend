@@ -184,7 +184,7 @@ export async function dropBookBills(bookId: ObjectId) {
 
 /**
  * Start a book afresh (the main book too): every entry (and its bill), udhar khata, household
- * hisab, occasion and reminder is deleted, and each wallet starts again from ₹0. The wallets,
+ * hisab, occasion, loan and reminder is deleted, and each wallet starts again from ₹0. The wallets,
  * categories, budgets and defaults are kept, so the person can carry on straight away — setting
  * today's balance in each wallet if they like. Phones drop the old entries at their next sync.
  */
@@ -203,17 +203,18 @@ export async function resetBook(auth: AuthContext, id: ObjectId, input: z.infer<
   if (input.confirmName.toLocaleLowerCase() !== name.toLocaleLowerCase()) throw badRequest("Type the book's name to start it afresh");
   await dropBookBills(id);
   const now = new Date();
-  const [entries, udhar, household, occasions, reminders, wallets] = await Promise.all([
+  const [entries, udhar, household, occasions, loans, reminders, wallets] = await Promise.all([
     c.personalEntries.deleteMany({ userId: id }),
     c.personalUdhar.deleteMany({ userId: id }),
     c.personalHousehold.deleteMany({ userId: id }),
     c.personalOccasions.deleteMany({ userId: id }),
+    c.personalLoans.deleteMany({ userId: id }),
     c.personalReminders.deleteMany({ userId: id }),
     c.personalWallets.updateMany({ userId: id }, { $set: { openingBalancePaise: 0, updatedAt: now } }),
   ]);
   return {
     reset: true,
-    removed: { entries: entries.deletedCount, udhar: udhar.deletedCount, household: household.deletedCount, occasions: occasions.deletedCount, reminders: reminders.deletedCount },
+    removed: { entries: entries.deletedCount, udhar: udhar.deletedCount, household: household.deletedCount, occasions: occasions.deletedCount, loans: loans.deletedCount, reminders: reminders.deletedCount },
     walletsZeroed: wallets.modifiedCount,
   };
 }
@@ -240,7 +241,7 @@ export async function deleteBook(auth: AuthContext, id: ObjectId, input: z.infer
 export async function dropBookRecords(id: ObjectId) {
   const c = await cols();
   const [, entries, wallets, categories, reminders] = await Promise.all([
-    c.personalHousehold.deleteMany({ userId: id }).then(() => c.personalUdhar.deleteMany({ userId: id })).then(() => c.personalOccasions.deleteMany({ userId: id })).then(() => null),
+    c.personalHousehold.deleteMany({ userId: id }).then(() => c.personalUdhar.deleteMany({ userId: id })).then(() => c.personalOccasions.deleteMany({ userId: id })).then(() => c.personalLoans.deleteMany({ userId: id })).then(() => null),
     c.personalEntries.deleteMany({ userId: id }),
     c.personalWallets.deleteMany({ userId: id }),
     c.personalCategories.deleteMany({ userId: id }),

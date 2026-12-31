@@ -11,6 +11,7 @@ import { getMandalSync, syncMandal } from "./personal-mandal.service";
 import { listReminders } from "./personal-reminders.service";
 import { householdRaw } from "./personal-household.service";
 import { udharRaw } from "./personal-udhar.service";
+import { loanRaw } from "./personal-loans.service";
 import { occasionRaw } from "./personal-occasions.service";
 import { ensureSetup, listCategories, listWallets } from "./personal.service";
 import { myMandals } from "./cross-mandal.service";
@@ -86,7 +87,7 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
   const serverTime = new Date();
   const since = q.since ? new Date(new Date(q.since).getTime() - OVERLAP_MS) : null;
 
-  const [wallets, categories, entries, idDocs, orgIds, reminders, reminderDocs, mandalSync, books, household, udhar, occasions] = await Promise.all([
+  const [wallets, categories, entries, idDocs, orgIds, reminders, reminderDocs, mandalSync, books, household, udhar, occasions, loans] = await Promise.all([
     listWallets(auth),
     listCategories(auth),
     c.personalEntries.find({ userId, ...(since ? { updatedAt: { $gte: since } } : {}) }).toArray(),
@@ -99,6 +100,7 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
     c.personalHousehold.find({ userId }).sort({ createdAt: 1, _id: 1 }).toArray(),
     c.personalUdhar.find({ userId }).sort({ updatedAt: -1, _id: 1 }).toArray(),
     c.personalOccasions.find({ userId }).sort({ from: -1, _id: 1 }).toArray(),
+    c.personalLoans.find({ userId }).sort({ createdAt: 1, _id: 1 }).toArray(),
   ]);
   // Mandal money belongs to the person's main book only (like copying Mandal money in)
   const isMain = auth.personal?.isMain ?? true;
@@ -140,6 +142,8 @@ export async function pull(auth: AuthContext, q: z.infer<typeof SyncQuery>) {
     udhar: udhar.map(udharRaw),
     /** occasion budgets (the phone adds up the spending) */
     occasions: occasions.map(occasionRaw),
+    /** loans, as stored (the phone works out what is left) */
+    loans: loans.map(loanRaw),
     entries: entries.map(entryRaw),
     entryCount: ids.length,
     entryHash: idsHash(ids),

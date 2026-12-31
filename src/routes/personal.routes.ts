@@ -10,6 +10,7 @@ import * as oc from "@/services/personal-occasions.service";
 import * as ms from "@/services/personal-mandal.service";
 import * as bills from "@/services/personal-bills.service";
 import * as books from "@/services/personal-books.service";
+import * as ln from "@/services/personal-loans.service";
 import * as family from "@/services/personal-family.service";
 import { forbidden } from "@/lib/errors";
 import * as sync from "@/services/personal-sync.service";
@@ -117,6 +118,14 @@ export function registerPersonalRoutes(r: Router) {
   r.post(`${base}/occasions`, async (req) => oc.createOccasion(await pauth(req), await req.body(oc.OccasionSchema)));
   r.patch(`${base}/occasions/:id`, async (req) => oc.updateOccasion(await pauth(req), parseObjectId(req.params.id, "Occasion"), await req.body(oc.OccasionUpdateSchema)));
   r.delete(`${base}/occasions/:id`, async (req) => oc.deleteOccasion(await pauth(req), parseObjectId(req.params.id, "Occasion")));
+
+  // loans: EMIs, what is left, extra payments
+  r.get(`${base}/loans`, async (req) => ln.listLoans(await pauth(req)));
+  r.post(`${base}/loans`, async (req) => ln.createLoan(await pauth(req), await req.body(ln.LoanSchema)));
+  r.patch(`${base}/loans/:id`, async (req) => ln.updateLoan(await pauth(req), parseObjectId(req.params.id, "Loan"), await req.body(ln.LoanUpdateSchema)));
+  r.delete(`${base}/loans/:id`, async (req) => ln.deleteLoan(await pauth(req), parseObjectId(req.params.id, "Loan")));
+  r.post(`${base}/loans/:id/pay`, async (req) => ln.payEmi(await pauth(req), parseObjectId(req.params.id, "Loan"), await req.body(ln.LoanPaySchema)));
+  r.post(`${base}/loans/:id/extra`, async (req) => ln.payExtra(await pauth(req), parseObjectId(req.params.id, "Loan"), await req.body(ln.LoanExtraSchema)));
 
   r.get(`${base}/mandal-sync`, async (req) => ms.getMandalSync(await pauth(req)));
   r.patch(`${base}/mandal-sync`, async (req) => ms.updateMandalSync(await pauth(req), await req.body(ms.MandalSyncSchema)));
