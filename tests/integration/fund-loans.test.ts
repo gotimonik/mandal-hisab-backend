@@ -310,7 +310,7 @@ describe("upad notifications", () => {
     // the other member is told; the approving admin isn't
     const [ann] = await notes(users.Nisha.token, "fundLoan.announced");
     expect(ann.title).toBe("Upad given");
-    expect(ann.body).toBe("Kiran Member took ₹1,000.00 upad from the Mandal fund. Cash available now: ₹1,500.00.");
+    expect(ann.body).toBe("Kiran Member took ₹1,000 upad from the Mandal fund. Cash available now: ₹1,500.");
     expect((await notes(o.admin.token, "fundLoan.announced"))).toHaveLength(0);
   });
 });

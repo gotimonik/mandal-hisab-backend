@@ -118,8 +118,8 @@ function monthShort(lang: Lang, i: number): string {
   monthFmt[lang] ??= new Intl.DateTimeFormat(lang === "gu" ? "gu-IN" : "hi-IN", { month: "short", timeZone: "UTC" });
   return monthFmt[lang]!.format(new Date(Date.UTC(2000, i, 15)));
 }
-/** "2026-01 to 2026-03": the interest periods in upad descriptions. */
-const RANGE_RE = /\b(\d{4}-\d{2}) to (\d{4}-\d{2})\b/g;
+/** "Jan 2026 to Mar 2026" (older entries: "2026-01 to 2026-03"): the interest periods in upad descriptions. */
+const RANGE_RE = /\b(\d{4}-\d{2}|[A-Z][a-z]{2} \d{4}) to (\d{4}-\d{2}|[A-Z][a-z]{2} \d{4})\b/g;
 const MONTH_RE = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})\b/g;
 /** "Nov 2026" → "નવે 2026" (installment period labels are stored in English). */
 export function translateMonths(s: string, lang: Lang): string {

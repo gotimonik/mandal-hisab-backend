@@ -32,7 +32,7 @@ describe("phone push notifications", () => {
     expect(pushes).toHaveLength(1);
     // the Mandal's name is in the title, so it's clear which Mandal it's about
     expect(pushes[0].title).toBe(`${member.name} says they paid · Shree Ganesh Mandal`);
-    expect(pushes[0].body).toBe("₹250.00 in cash for “Ganpati donation”. Verify it to issue a receipt.");
+    expect(pushes[0].body).toBe("₹250 in cash for “Ganpati donation”. Verify it to issue a receipt.");
     expect(pushes[0].data.link).toContain(`/org/${o.orgId}/collections`);
     expect(pushes[0].badge).toBeGreaterThanOrEqual(1);
 
@@ -137,7 +137,7 @@ describe("phone push notifications", () => {
 
     const gu = sentPushes.find((p) => p.token === guPhone && p.body.includes("Navratri"))!;
     expect(gu.title).toBe("Kiran Shah એ ચુકવણી કરી · Jay Ambe Mandal");
-    expect(gu.body).toBe("“Navratri” માટે રોકડ માં ₹500.00. ખાતરી કરીને રસીદ આપો.");
+    expect(gu.body).toBe("“Navratri” માટે રોકડ માં ₹500. ખાતરી કરીને રસીદ આપો.");
     const en = sentPushes.find((p) => p.token === enPhone && p.body.includes("Navratri"))!;
     expect(en.title).toBe("Kiran Shah says they paid · Jay Ambe Mandal");
 

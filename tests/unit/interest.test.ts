@@ -16,9 +16,9 @@ const LAKH = 10_000_000; // ₹1,00,000 in paise
 
 describe("simple interest (I = P × R × T)", () => {
   it("exact values", () => {
-    expect(simpleInterest(LAKH, "12", 365)).toBe(1_200_000); // ₹12,000.00
+    expect(simpleInterest(LAKH, "12", 365)).toBe(1_200_000); // ₹12,000
     expect(simpleInterest(LAKH, "12", 90)).toBe(295_890); // ₹2,958.90
-    expect(simpleInterest(LAKH, "10.5", 30, "actual_360")).toBe(87_500); // ₹875.00
+    expect(simpleInterest(LAKH, "10.5", 30, "actual_360")).toBe(87_500); // ₹875
     expect(simpleInterest(LAKH, "0", 30)).toBe(0);
     expect(simpleInterestBetween(LAKH, "12", d("2028-01-01"), d("2029-01-01")).days).toBe(366);
   });

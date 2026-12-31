@@ -45,6 +45,7 @@ export function paiseToRupeeString(paise: number): string {
 }
 
 /** Indian digit grouping: 125000.5 → ₹1,25,000.50 */
+/** ₹1,25,000 / ₹1,25,000.50: paise only when there are any, as on every screen */
 export function formatINR(paise: number, withSymbol = true): string {
   const neg = paise < 0;
   const [r, p] = paiseToRupeeString(Math.abs(paise)).split(".");
@@ -54,7 +55,7 @@ export function formatINR(paise: number, withSymbol = true): string {
     const rest = r.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",");
     grouped = `${rest},${last3}`;
   }
-  return `${neg ? "-" : ""}${withSymbol ? "₹" : ""}${grouped}.${p}`;
+  return `${neg ? "-" : ""}${withSymbol ? "₹" : ""}${grouped}${p === "00" ? "" : `.${p}`}`;
 }
 
 export function sumPaise(values: number[]): number {

@@ -26,13 +26,13 @@ describe("notification copy", () => {
 
   it("fills in amounts, dates and months in the reader's language", () => {
     const en = renderCopy("en", copy("installment.reminder", SAMPLE, "INR"));
-    expect(en).toEqual({ title: "Hapta due in 3 days", body: "Diwali fund · Nov 2026: ₹1,500.00 to pay by 05 Nov 2026." });
+    expect(en).toEqual({ title: "Hapta due in 3 days", body: "Diwali fund · Nov 2026: ₹1,500 to pay by 05 Nov 2026." });
     const gu = renderCopy("gu", copy("installment.reminder", { ...SAMPLE, days: 0 }, "INR"));
     expect(gu.title).toBe("હપ્તો આજે ભરવાનો છે");
-    expect(gu.body).toContain("₹1,500.00");
+    expect(gu.body).toContain("₹1,500");
     const hi = renderCopy("hi", copy("interest.credited", SAMPLE, "INR"));
     expect(hi.body).toMatch(/अक्तूबर|अक्टूबर/); // October 2026
-    expect(renderCopy("en", copy("payment.request", { ...SAMPLE, purpose: "other" }, "INR")).body).toBe("₹1,500.00 in cash for “Ganpati donation”. Verify it to issue a receipt.");
+    expect(renderCopy("en", copy("payment.request", { ...SAMPLE, purpose: "other" }, "INR")).body).toBe("₹1,500 in cash for “Ganpati donation”. Verify it to issue a receipt.");
     // meetings read like the message an admin would write
     const pramukh = { date: "2026-10-23T00:00:00.000Z", time: "18:30", place: "પ્રમુખ છાયા", when: "tomorrow" };
     expect(renderCopy("gu", copy("meeting.scheduled", pramukh, "INR"))).toEqual({ title: "મંડળની મીટિંગ · તા. 23/10/2026", body: "કાલે સાંજે 6:30 વાગ્યે, તા. 23/10/2026 ના રોજ પ્રમુખ છાયા માં મંડળ રાખેલ છે." });
@@ -43,6 +43,6 @@ describe("notification copy", () => {
     expect(renderCopy("en", copy("meeting.scheduled", { ...pramukh, place: "Hall", time: "21:00", when: "today" }, "INR")).body).toBe("The Mandal meets tonight, 9:00 pm (23/10/2026), at Hall.");
     expect(renderCopy("gu", copy("meeting.cancelled", { ...pramukh, reason: "હોલ મળ્યો નથી" }, "INR")).body).toBe("કાલે સાંજે 6:30 વાગ્યે, તા. 23/10/2026 ના રોજ પ્રમુખ છાયા માં રાખેલ મંડળ રદ કરેલ છે: હોલ મળ્યો નથી.");
     // optional parts drop out cleanly
-    expect(renderCopy("en", copy("payment.rejected", { amountPaise: 50_000, reason: "" }, "INR")).body).toBe("Your payment of ₹500.00 couldn't be verified. Speak to your treasurer if this looks wrong.");
+    expect(renderCopy("en", copy("payment.rejected", { amountPaise: 50_000, reason: "" }, "INR")).body).toBe("Your payment of ₹500 couldn't be verified. Speak to your treasurer if this looks wrong.");
   });
 });

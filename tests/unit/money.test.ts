@@ -15,10 +15,10 @@ describe("money", () => {
     expect(() => rupeesToPaise(Number.NaN)).toThrow();
   });
   it("formats INR with Indian grouping", () => {
-    expect(formatINR(12500000)).toBe("₹1,25,000.00");
+    expect(formatINR(12500000)).toBe("₹1,25,000");
     expect(formatINR(1234567890)).toBe("₹1,23,45,678.90");
     expect(formatINR(-5)).toBe("-₹0.05");
-    expect(formatINR(99900)).toBe("₹999.00");
+    expect(formatINR(99900)).toBe("₹999");
   });
   it("rounds half-up and splits evenly", () => {
     expect(roundHalfUp(5n, 2n)).toBe(3n);

@@ -220,7 +220,7 @@ export async function adminDashboard(ctx: OrgContext) {
     shareValue,
     totalMembers,
     wd,
-    [activeAgg, pendingPayments, pendingExpenses, pendingMemberships, accounts, recent, pendingUpadRequests, pendingUpadPayments, otherMembers, otherLogins],
+    [activeAgg, pendingPayments, pendingExpenses, pendingMemberships, accounts, recent, pendingUpadRequests, pendingUpadPayments, otherMembers, otherLogins, unlinked],
   ] = await Promise.all([
     ledgerP,
     instP,
@@ -247,6 +247,8 @@ export async function adminDashboard(ctx: OrgContext) {
       // For the new-Mandal setup checklist: the creator's own member record and login don't count.
       c.members.countDocuments({ organizationId: orgId, status: { $ne: "left" }, userId: { $ne: ctx.org.createdBy } }),
       c.organizationMemberships.countDocuments({ organizationId: orgId, status: "active", userId: { $ne: ctx.org.createdBy } }),
+      // people who can open the app but see no hisab, as nobody tied their login to a member yet
+      c.organizationMemberships.countDocuments({ organizationId: orgId, status: "active", role: "member", memberId: null }),
     ]),
   ]);
   const activeMembers = activeAgg.n;
@@ -353,7 +355,7 @@ export async function adminDashboard(ctx: OrgContext) {
       bankBalancePaise: accounts.filter((a) => a.type !== "cash").reduce((s, a) => s + byKey(ledgerFacet.allTime, faKey(a._id)), 0),
     },
     accounts: accounts.map((a) => ({ _id: a._id, name: a.name, type: a.type, isActive: a.isActive, balancePaise: byKey(ledgerFacet.allTime, faKey(a._id)) })),
-    pending: { payments: pendingPayments, expenses: pendingExpenses, memberships: pendingMemberships, loans: loanAgg?.applied ?? 0, upadRequests: pendingUpadRequests, upadPayments: pendingUpadPayments },
+    pending: { payments: pendingPayments, expenses: pendingExpenses, memberships: pendingMemberships, unlinked, loans: loanAgg?.applied ?? 0, upadRequests: pendingUpadRequests, upadPayments: pendingUpadPayments },
     collectionPerformance: { duePaise: perf.due, collectedPaise: perf.paid, percent: perf.due ? Math.round((perf.paid / perf.due) * 1000) / 10 : 100 },
     schemes: schemes
       .filter((s) => s.status === "active")
@@ -559,6 +561,8 @@ export async function cashFlow(ctx: OrgContext, q: ReportParams) {
     expense_reimbursement: "operating",
     loan_disbursement: "lending",
     loan_repayment: "lending",
+    fund_loan_given: "lending",
+    fund_loan_payment: "lending",
     opening_balance: "other",
     adjustment: "other",
     reversal: "other",

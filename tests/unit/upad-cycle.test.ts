@@ -33,7 +33,7 @@ describe("interest by the day", () => {
     expect(daysInterestFor(loan, cal20, "2026-12", [])).toEqual({ interestPaise: 11_458, basisPaise: 2_500_000, days: 11, cycleDays: 30 });
   });
 
-  it("hapta due on the 21st or 22nd: 12 or 13 days → ₹125.00 / ₹135.42", () => {
+  it("hapta due on the 21st or 22nd: 12 or 13 days → ₹125 / ₹135.42", () => {
     expect(daysInterestFor(loan, CycleCalendar.fixed(21), "2026-12", [])).toMatchObject({ interestPaise: 12_500, days: 12, cycleDays: 30 });
     expect(daysInterestFor(loan, CycleCalendar.fixed(22), "2026-12", [])).toMatchObject({ interestPaise: 13_542, days: 13, cycleDays: 30 });
   });

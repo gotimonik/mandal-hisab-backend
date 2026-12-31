@@ -39,7 +39,7 @@ const localeFor = (code: string) => (code === "INR" || code === "NPR" ? "en-IN" 
 /** 12500050 → "₹1,25,000.50" / "$125,000.50" / "AED 125,000.50" */
 export function formatMoney(paise: number, currency: string = DEFAULT_CURRENCY): string {
   if (!currency || currency === "INR") return formatINR(paise);
-  return new Intl.NumberFormat(localeFor(currency), { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(paiseToRupeeString(paise)));
+  return new Intl.NumberFormat(localeFor(currency), { style: "currency", currency, minimumFractionDigits: paise % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 }).format(Number(paiseToRupeeString(paise)));
 }
 
 /** "₹", "$", "£", "AED" — used in CSV headers like "Amount (₹)". */

@@ -6,7 +6,7 @@ import { cols } from "@/lib/collections";
 import { withTransaction } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { badRequest, conflict, isDuplicateKeyError, notFound } from "@/lib/errors";
-import { formatIndianDate, parseDateOnly, todayIn } from "@/lib/dates";
+import { formatIndianDate, parseDateOnly, todayIn, monthLabel } from "@/lib/dates";
 import type { OrgContext } from "@/lib/auth";
 import type { FundLoanDoc, FundLoanDueDoc, FundLoanPaymentDoc, OrganizationDoc, UpadInstallmentPlan } from "@/types/models";
 import { dateOnly, idempotencyKey, money, optText, rateString, reason } from "@/validators/common";
@@ -535,7 +535,8 @@ export async function receiveFundLoanPayment(ctx: OrgContext, loanId: ObjectId, 
       const shareMap = savings && shared > 0 ? await interestShares(ctx.orgId, shared, loan.memberId, session) : new Map<string, number>();
       const number = loan.number;
       const periods = allocations.map((a) => a.period);
-      const periodText = periods.length ? (periods.length === 1 ? periods[0] : `${periods[0]} to ${periods[periods.length - 1]}`) : "";
+      const inWords = (ym: string) => monthLabel(new Date(`${ym}-01T00:00:00Z`));
+      const periodText = periods.length ? (periods.length === 1 ? inWords(periods[0]) : `${inWords(periods[0])} to ${inWords(periods[periods.length - 1])}`) : "";
       const total = input.interestAmount + input.principalAmount;
       const lines = [
         { accountKey: faKey(account._id), debitPaise: total },

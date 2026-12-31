@@ -17,7 +17,7 @@ describe("public stats (home page)", () => {
     const after = await ok(api("GET", "/public/stats"));
     expect(after.mandals).toBeGreaterThanOrEqual(before.mandals + 1);
     expect(after.members).toBeGreaterThanOrEqual(before.members + 1);
-    expect(Object.keys(after).sort()).toEqual(["cities", "haptaCollectedPaise", "haptaEntries", "mandals", "members", "updatedAt", "upadsGiven"]);
+    expect(Object.keys(after).sort()).toEqual(["cities", "haptaCollectedPaise", "haptaEntries", "mandals", "members", "upadsGiven", "updatedAt"]);
     expect(JSON.stringify(after)).not.toContain("Stats Mandal");
   });
 });
